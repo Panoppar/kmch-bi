@@ -44,13 +44,15 @@ service) and MySQL binary log retention (3 days).
   (`transform_silver_doe_migrant_worker: pivoted 0 rows`), so one source
   outage on a cold start blocks every Gold step. Same behaviour as
   clinical-dwh.
-- kmch-ml (ML repo) was not readable from the merge session. The compose file
-  keeps clinical-dwh's container names, network name (`clinical-dwh_cdw-net`)
-  and DB accounts so ml-runner should work unchanged; confirm on the first
-  ML run.
+- kmch-ml (aad0ece) connects and reads its inputs unchanged, but on the test
+  machine it stopped in AUCC-R1 because there was no live DOPA population
+  (`pop_ref: 0 rows`); it wrote nothing. Run it after the first real public
+  run. Its crash on missing population data is in kmch-ml, not here.
+- If the live warehouse still uses the `ChangeMe_...` service passwords that
+  were in clinical-dwh's init SQL, change them (ALTER USER + .env).
 - Public cards were checked for errors (0) but not for numbers: the cloud
   test machine could not reach DOE, DOPA, HDC, NSO or BMA, and kmch-ml did not
-  run, so 59 public cards were empty there. After the cutover, run
+  finish, so 59 public cards were empty there. After the cutover, run
   `python metabase\verify_cards.py` on the real machine; only the DIW factory
   cards should stay empty.
 - Hospital tables in gold hold hashed patient/visit ids at row level. Limit

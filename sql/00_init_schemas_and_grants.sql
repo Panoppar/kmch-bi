@@ -1,8 +1,13 @@
 -- ============================================================================
 -- 00_init_schemas_and_grants.sql
 -- Runs ONCE automatically when the warehouse-db container first boots
--- (mounted into /docker-entrypoint-initdb.d). Creates the three Medallion
+-- (via sql/00_init_schemas_and_grants.sh). Creates the three Medallion
 -- schemas and locks down access so Metabase can PHYSICALLY only read gold.
+--
+-- kmch-bi: the account passwords are not in this file. Each '@DWH_..._PASSWORD@'
+-- below is filled in from the .env variable of that name by 00_init_schemas_and_grants.sh, so
+-- this file can sit in a public repository. Changing a password in .env later
+-- does not change an existing database: use ALTER USER for that.
 -- ============================================================================
 
 CREATE DATABASE IF NOT EXISTS bronze CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
@@ -20,7 +25,7 @@ CREATE DATABASE IF NOT EXISTS metabase_app CHARACTER SET utf8mb4 COLLATE utf8mb4
 -- ELT service account: full DML/DDL rights across all three layers.
 -- Used only by the elt-runner container, never by Metabase.
 -- ----------------------------------------------------------------------------
-CREATE USER IF NOT EXISTS 'dwh_elt'@'%' IDENTIFIED BY 'ChangeMe_DWH_2026!';
+CREATE USER IF NOT EXISTS 'dwh_elt'@'%' IDENTIFIED BY '@DWH_DB_PASSWORD@';
 GRANT ALL PRIVILEGES ON bronze.* TO 'dwh_elt'@'%';
 GRANT ALL PRIVILEGES ON silver.* TO 'dwh_elt'@'%';
 GRANT ALL PRIVILEGES ON gold.*   TO 'dwh_elt'@'%';
@@ -31,7 +36,7 @@ GRANT ALL PRIVILEGES ON gold.*   TO 'dwh_elt'@'%';
 -- credentials cannot see bronze/silver even if someone adds a second
 -- connection by mistake.
 -- ----------------------------------------------------------------------------
-CREATE USER IF NOT EXISTS 'metabase_ro'@'%' IDENTIFIED BY 'ChangeMe_Metabase_Ro_2026!';
+CREATE USER IF NOT EXISTS 'metabase_ro'@'%' IDENTIFIED BY '@DWH_METABASE_RO_PASSWORD@';
 GRANT SELECT ON gold.* TO 'metabase_ro'@'%';
 
 -- ----------------------------------------------------------------------------
@@ -45,7 +50,7 @@ GRANT SELECT ON gold.* TO 'metabase_ro'@'%';
 -- the warehouse already uses, instead of a separate dedicated Postgres
 -- instance.
 -- ----------------------------------------------------------------------------
-CREATE USER IF NOT EXISTS 'metabase_app'@'%' IDENTIFIED BY 'ChangeMe_Metabase_App_2026!';
+CREATE USER IF NOT EXISTS 'metabase_app'@'%' IDENTIFIED BY '@DWH_METABASE_APP_PASSWORD@';
 GRANT ALL PRIVILEGES ON metabase_app.* TO 'metabase_app'@'%';
 
 -- ----------------------------------------------------------------------------
@@ -55,7 +60,7 @@ GRANT ALL PRIVILEGES ON metabase_app.* TO 'metabase_app'@'%';
 -- (the whole point of this project's kmch-ml input-parity work, see
 -- docs/clinical-dwh.html).
 -- ----------------------------------------------------------------------------
-CREATE USER IF NOT EXISTS 'kmch_ml_ro'@'%' IDENTIFIED BY 'ChangeMe_Kmch_Ml_Ro_2026!';
+CREATE USER IF NOT EXISTS 'kmch_ml_ro'@'%' IDENTIFIED BY '@DWH_KMCH_ML_RO_PASSWORD@';
 GRANT SELECT ON gold.* TO 'kmch_ml_ro'@'%';
 
 -- ----------------------------------------------------------------------------
@@ -69,7 +74,7 @@ GRANT SELECT ON gold.* TO 'kmch_ml_ro'@'%';
 -- the read-only account. No UPDATE/DELETE -- write-back keeps full
 -- history per run_date (append-only), it never needs to modify a past row.
 -- ----------------------------------------------------------------------------
-CREATE USER IF NOT EXISTS 'kmch_ml_rw'@'%' IDENTIFIED BY 'ChangeMe_Kmch_Ml_Rw_2026!';
+CREATE USER IF NOT EXISTS 'kmch_ml_rw'@'%' IDENTIFIED BY '@DWH_KMCH_ML_RW_PASSWORD@';
 GRANT SELECT ON gold.* TO 'kmch_ml_rw'@'%';
 -- kmch-bi: the three table-level INSERT grants moved to
 -- sql/gold/20_grant_ml_writeback.sql, run by the pipeline after it creates

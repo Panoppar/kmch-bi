@@ -59,6 +59,12 @@ services:
       MYSQL_ROOT_PASSWORD: ${DWH_DB_ROOT_PASSWORD}
       MYSQL_USER: ${DWH_DB_USER}
       MYSQL_PASSWORD: ${DWH_DB_PASSWORD}
+      # read once, on first boot, by sql/00_init_schemas_and_grants.sh
+      DWH_DB_PASSWORD: ${DWH_DB_PASSWORD}
+      DWH_METABASE_RO_PASSWORD: ${DWH_METABASE_RO_PASSWORD}
+      DWH_METABASE_APP_PASSWORD: ${DWH_METABASE_APP_PASSWORD}
+      DWH_KMCH_ML_RO_PASSWORD: ${DWH_KMCH_ML_RO_PASSWORD}
+      DWH_KMCH_ML_RW_PASSWORD: ${DWH_KMCH_ML_RW_PASSWORD}
       TZ: Asia/Bangkok
     ports:
       # Bound to loopback only -- nothing outside this host needs direct DB
@@ -69,8 +75,10 @@ services:
       - "127.0.0.1:${DWH_DB_HOST_PORT}:3306"
     volumes:
       - warehouse_db_data:/var/lib/mysql
-      # Bootstraps empty bronze/silver/gold schemas + grants on first boot
-      - ./sql/00_init_schemas_and_grants.sql:/docker-entrypoint-initdb.d/00_init_schemas_and_grants.sql:ro
+      # Bootstraps empty bronze/silver/gold schemas + grants on first boot;
+      # the .sh fills the SQL's password placeholders from the variables above
+      - ./sql/00_init_schemas_and_grants.sh:/docker-entrypoint-initdb.d/00_init_schemas_and_grants.sh:ro
+      - ./sql/00_init_schemas_and_grants.sql:/opt/kmch-bi/00_init_schemas_and_grants.sql:ro
     # binlog_expire_logs_seconds=259200 (3 days): binary logging is on by
     # default with no purge policy, and this project's full-refresh pipeline
     # design (every table drop+recreate+reload, every run) generates a new
