@@ -1,0 +1,49 @@
+# Secrets — never commit real credentials, only .env.example / *.example
+.env
+seaweedfs_s3_config.json
+
+# DOPA source files: ~95MB total (one CSV alone is 50MB), from the shared
+# Drive folder share_unprocessed_20261010/DOPA_population_by_month_and_area_checked.
+# Too large for git and fully re-derivable from that folder; not re-fetchable
+# via a simple URL, see docs/03_external_reference_sources.md once rewritten.
+external-sources/dopa/
+
+# Phase 2 shared-drive data, rebuilt 2026-10-13 from the reorganized
+# share_unprocessed_20261010 folder: HDC/DDS health surveillance and Lat
+# Krabang district office data carry the same usage-rights caveat as
+# before -- redistribution rights for HDC/DDS were never confirmed with the
+# data owner. The Lat Krabang community file (name_head/tel = a real
+# community leader's name and phone number) isn't even copied into this
+# repo (see pipeline/extract_load_lat_krabang.py), but the whole Lat
+# Krabang folder stays gitignored anyway, matching the original policy for
+# this data group. Loaded into the LOCAL warehouse on explicit instruction;
+# never pushed to the shared git remote regardless of that instruction.
+external-sources/hdc_manual/
+external-sources/hdc_region6_13/
+external-sources/dds_health_region/
+external-sources/lat_krabang/
+
+# Same DDS redistribution-rights caveat as above, 2026-11-03: skr6/skr13
+# health-region PDF archive (file-based stand-in while the live DDS API
+# stays down), landed under external-inputs/ (not external-sources/,
+# which was the pre-live-API path convention above) but the same
+# never-confirmed-redistribution-rights reasoning applies.
+external-inputs/dds_health_region/
+
+# Province/subdistrict boundary GeoJSON for the Metabase choropleth map
+# (12.6MB combined -- too large for git and fully re-derivable). Source:
+# chingchai/OpenGISData-Thailand (GitHub, public), downloaded with
+# explicit approval; re-fetch provinces.geojson / amphoe.geojson /
+# subdistricts.geojson from that repo if this folder is ever missing.
+docs/maps/
+
+# OS/editor noise
+.DS_Store
+Thumbs.db
+
+# Python bytecode cache
+__pycache__/
+*.pyc
+
+# kmch-bi: local test output
+metabase/*.report.json

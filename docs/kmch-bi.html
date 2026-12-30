@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>kmch-bi — Documentation</title>
+<style>
+  :root { --fg:#1d2430; --muted:#5b6677; --line:#dde2ea; --bg:#ffffff; --soft:#f5f7fa; --accent:#1f5fa8; --warn:#9a5b00; --warnbg:#fff6e5; --ok:#1d7a46; }
+  * { box-sizing: border-box; }
+  body { margin:0; font: 15px/1.6 system-ui, -apple-system, "Segoe UI", "Noto Sans Thai", sans-serif; color:var(--fg); background:var(--bg); }
+  .wrap { display:grid; grid-template-columns: 250px 1fr; max-width: 1280px; margin: 0 auto; }
+  nav { position:sticky; top:0; align-self:start; height:100vh; overflow:auto; padding:28px 20px; border-right:1px solid var(--line); font-size:14px; }
+  nav b { display:block; margin-bottom:10px; }
+  nav a { display:block; color:var(--muted); text-decoration:none; padding:3px 0; }
+  nav a:hover { color:var(--accent); }
+  main { padding: 28px 44px 80px; min-width:0; }
+  h1 { font-size: 28px; margin: 0 0 4px; }
+  h2 { font-size: 21px; margin: 44px 0 10px; padding-top: 10px; border-top:1px solid var(--line); }
+  h3 { font-size: 16px; margin: 24px 0 8px; }
+  p, li { max-width: 78ch; }
+  .sub { color:var(--muted); margin:0 0 24px; }
+  code { font: 13px/1.4 ui-monospace, SFMono-Regular, Consolas, monospace; background:var(--soft); padding:1px 5px; border-radius:4px; }
+  pre { background:#0f1722; color:#e6edf3; padding:14px 16px; border-radius:8px; overflow:auto; font: 13px/1.5 ui-monospace, Consolas, monospace; }
+  pre code { background:none; padding:0; color:inherit; }
+  table { border-collapse: collapse; width:100%; margin: 8px 0 16px; font-size: 13.5px; }
+  th, td { border-bottom:1px solid var(--line); padding:6px 8px; text-align:left; vertical-align:top; }
+  th { background:var(--soft); font-weight:600; }
+  td.n, th.n { text-align:right; font-variant-numeric: tabular-nums; white-space:nowrap; }
+  .scroll { max-height: 520px; overflow:auto; border:1px solid var(--line); border-radius:6px; }
+  .scroll table { margin:0; }
+  .scroll th { position:sticky; top:0; }
+  .note { background:var(--warnbg); border-left:4px solid var(--warn); padding:10px 14px; border-radius:4px; margin:12px 0; max-width:86ch; }
+  .ok { color:var(--ok); font-weight:600; }
+  .kpis { display:flex; flex-wrap:wrap; gap:12px; margin:12px 0 18px; }
+  .kpi { border:1px solid var(--line); border-radius:8px; padding:10px 14px; min-width:150px; }
+  .kpi b { display:block; font-size:22px; }
+  .kpi span { color:var(--muted); font-size:13px; }
+  .flow { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:14px 0; font-size:13.5px; }
+  .flow div { border:1px solid var(--line); background:var(--soft); border-radius:6px; padding:6px 10px; }
+  .flow i { color:var(--muted); font-style:normal; }
+  @media (max-width: 900px) { .wrap { grid-template-columns: 1fr; } nav { position:static; height:auto; border-right:0; border-bottom:1px solid var(--line); } main { padding: 20px; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+<nav>
+  <b>kmch-bi</b>
+  <a href="#overview">1. Overview</a>
+  <a href="#layout">2. What came from where</a>
+  <a href="#hospital">3. Hospital domain</a>
+  <a href="#incremental">4. Incremental loading</a>
+  <a href="#metabase">5. Metabase</a>
+  <a href="#runbook">6. Runbook</a>
+  <a href="#cutover">7. Cutover from the old stacks</a>
+  <a href="#verification">8. Verification</a>
+  <a href="#issues">9. Known issues</a>
+  <a href="clinical-dwh.html">Public domain reference ↗</a>
+</nav>
+<main>
+
+<h1>kmch-bi</h1>
+<p class="sub">One warehouse for KMCH: public catchment data (from clinical-dwh) and de-identified hospital reports (from csvdyn). Written 2026-12-30.</p>
+
+<h2 id="overview">1. Overview</h2>
+<p>clinical-dwh and csvdyn's <code>data_platform</code> were two copies of the same design: MySQL with <code>bronze</code> / <code>silver</code> / <code>gold</code> schemas, a SeaweedFS landing zone, a Python pipeline, and Metabase reading <code>gold</code> through a read-only account, with <code>dim_ / bridge_ / fact_ / agg_</code> tables. kmch-bi runs one of each and treats the two sources as two <em>domains</em> of the same warehouse.</p>
+<div class="flow">
+  <div>Government APIs + files</div><i>→</i><div>Landing zone<br><code>{source}/…</code></div><i>→</i>
+  <div>Bronze</div><i>→</i><div>Silver</div><i>→</i><div>Gold</div><i>→</i><div>Metabase · kmch-ml</div>
+</div>
+<div class="flow">
+  <div>csvdyn desktop app<br>(staff PC, offline)</div><i>→</i><div>Landing zone<br><code>hospital/incoming/&lt;rule&gt;/…</code></div><i>→</i>
+  <div>Bronze</div><i>→</i><div>Silver</div><i>→</i><div>Gold</div><i>→</i><div>Metabase</div>
+</div>
+<ul>
+  <li>Both domains are incremental: Bronze loads only files not in <code>bronze.load_log</code>; every Silver/Gold step is gated on its inputs and writes only the difference (section 4).</li>
+  <li>The stack is clinical-dwh's: same services, limits and sizing (2 vCPU / 4 GB host), same container names, network name and DB accounts, so kmch-ml keeps working against it (section 9). Its full reference stays in <a href="clinical-dwh.html">clinical-dwh.html</a>.</li>
+  <li>The csvdyn upload page was <b>not</b> moved over (<a href="../TODO.md">TODO.md</a>). Until it is rebuilt, files are put into the landing zone with <code>land_hospital_file.py</code>.</li>
+  <li>The old repositories were not changed. csvdyn is a git submodule at <code>vendor/csvdyn</code>, pinned to e96113f.</li>
+</ul>
+
+<h2 id="layout">2. What came from where</h2>
+<table>
+<tr><th>Path</th><th>From</th><th>Notes</th></tr>
+<tr><td><code>docker-compose.yml</code>, <code>.env.example</code></td><td>clinical-dwh</td><td>Project name <code>kmch-bi</code>; csvdyn mounted into elt-runner; network name pinned to <code>clinical-dwh_cdw-net</code>. Stop the old clinical-dwh stack first: the names clash.</td></tr>
+<tr><td><code>pipeline/*.py</code> (public)</td><td>clinical-dwh</td><td>Unchanged. <code>run_pipeline.py</code> gained <code>--domain all|public|hospital</code>.</td></tr>
+<tr><td><code>pipeline/hospital_pipeline.py</code></td><td>new</td><td>Hospital domain, on clinical-dwh's <code>incremental.py</code>.</td></tr>
+<tr><td><code>pipeline/land_hospital_file.py</code></td><td>new</td><td>Puts csvdyn output into the landing zone (stand-in for the upload page).</td></tr>
+<tr><td><code>pipeline/export_csvdyn_uploads.py</code></td><td>new</td><td>Cutover: copies the files csvdyn's upload page stored.</td></tr>
+<tr><td><code>sql/{bronze,silver,gold}/</code></td><td>clinical-dwh</td><td>Unchanged, except the kmch-ml table grants moved to <code>sql/gold/20_grant_ml_writeback.sql</code> (section 9).</td></tr>
+<tr><td><code>sql/hospital/{silver,gold}/</code></td><td>csvdyn</td><td>csvdyn's SQL split into DDL (<code>IF NOT EXISTS</code>) and a builder below <code>-- @build</code>. <code>gold.dim_date</code> → <code>gold.dim_day</code>.</td></tr>
+<tr><td><code>metabase/*.py</code></td><td>clinical-dwh</td><td>Ids looked up by name (<code>metabase/_ids.py</code>); run in order by <code>build_public_dashboards.py</code>.</td></tr>
+<tr><td><code>metabase/hospital/setup_metabase.py</code></td><td>csvdyn</td><td>Limited to its own collection; Metabase 0.50 filter format.</td></tr>
+<tr><td><code>metabase/verify_cards.py</code></td><td>new</td><td>Runs every card as its dashboard does and reports errors and empty results.</td></tr>
+<tr><td><code>tools/load_mock_hospital_data.py</code></td><td>csvdyn</td><td>Mock data; refuses to run when <code>.env</code> says <code>ENVIRONMENT=production</code>.</td></tr>
+</table>
+
+<h3>Table names</h3>
+<p>Every table keeps its old name. Only one name clashed: both projects had <code>gold.dim_date</code> (clinical-dwh: one row per year, keyed <code>date_key</code>, used by the segmentation step and likely kmch-ml; csvdyn: one row per day). csvdyn's daily calendar is now <b><code>gold.dim_day</code></b>; csvdyn's SQL ran <code>DROP TABLE gold.dim_date</code> on every rebuild, so sharing the name would have wiped the public one. Bronze stays apart naturally (csvdyn's tables are named after its rules). csvdyn's <code>bronze.ingestion_log</code> is replaced by the shared <code>bronze.load_log</code>.</p>
+<p>Four gold tables gained key columns so the incremental sync can address their rows (Metabase cards are unaffected): <code>fact_drug_dispense</code>, <code>agg_top_diagnosis_opd</code>, <code>agg_top_diagnosis_ipd</code> (<code>src_file</code>, <code>src_row</code>) and <code>fact_disease_event</code> (<code>visit_key</code> = hashed VN or AN).</p>
+
+<h2 id="hospital">3. Hospital domain</h2>
+<h3>Landing</h3>
+<p>Staff de-identify a report with the csvdyn desktop app (unchanged). The <code>&lt;stem&gt;.processed.csv</code> + <code>&lt;stem&gt;.manifest.json</code> pair is landed as</p>
+<pre><code>hospital/incoming/&lt;rule&gt;/&lt;stem&gt;__&lt;YYYYMMDD&gt;_&lt;sha8&gt;.processed.csv
+hospital/incoming/&lt;rule&gt;/&lt;stem&gt;__&lt;YYYYMMDD&gt;_&lt;sha8&gt;.manifest.json</code></pre>
+<p>the same versioned naming the public sources use: every version is kept, identical bytes are stored once. The revenue-by-payor reports have no date column; their month comes from <code>--month</code>, else from the original file name (<code>revenuebypayoropd_2026-01.csv</code>), else the file is rejected.</p>
+
+<h3>Server-side checks</h3>
+<p>The pipeline re-checks every pair with the five checks the old upload page made, using csvdyn's own code from the submodule: the pair is complete, the rule exists in <code>rules.yaml</code>, the CSV's sha256 equals the manifest's <code>output_sha256</code>, the header is exactly the rule's output columns, and every column the rule hashes holds only hex digests of the right length. A failing file goes to <code>bronze.hospital_rejected_file</code> with the reason and is never loaded or retried.</p>
+
+<h3>Overlapping exports: keep everything, dedupe by key, newest file wins</h3>
+<p>Files are unioned in Bronze, and <code>bronze.vw_hosp_current_&lt;rule&gt;</code> keeps one row per natural key, from the most recently loaded file. An export that overlaps an earlier one neither double counts nor drops rows only one of them has; a newer value replaces an older one. The row number (<code>no</code>) is never part of a key, because it changes from export to export.</p>
+<table>
+<tr><th>Report (rule)</th><th>Key</th><th>A newer file replaces…</th></tr>
+<tr><td>appointment_list, appointment_list_noshow</td><td>hn, date, time</td><td rowspan="9">the same file stem (a corrected re-upload); other files are unioned and deduped by key</td></tr>
+<tr><td>appointment_not_arrive</td><td>hn, appointment_date</td></tr>
+<tr><td>outpatientstatistics</td><td>vn, icd10</td></tr>
+<tr><td>referoutstatistic</td><td>vn_an, refer_date, refer_to</td></tr>
+<tr><td>revisit_48hr, readmit_24hr</td><td>vn</td></tr>
+<tr><td>revisit_72hr</td><td>revisit_vn</td></tr>
+<tr><td>readmit_28day, discharged_patient_list</td><td>an</td></tr>
+<tr><td>patient_on_wards (daily census)</td><td>date, an</td></tr>
+<tr><td>patient_waiting_time_statistics_op</td><td>hn, visit_date, regis</td></tr>
+<tr><td>revenuebypayoropd / ipd</td><td>month, payor_name</td><td>the same month</td></tr>
+<tr><td>topdiagnosisreport, top10_diagnosis_ipd, drugdispense_by_benefits</td><td>file, row</td><td>the same file stem (pre-summed reports with no event id)</td></tr>
+</table>
+<p>On csvdyn's mock data every key above is unique within its file and never blank.</p>
+
+<h2 id="incremental">4. Incremental loading</h2>
+<p>Both domains use clinical-dwh's <code>pipeline/incremental.py</code> (described in <a href="clinical-dwh.html#incremental">clinical-dwh.html §5</a>):</p>
+<ul>
+  <li><b>Bronze</b>: <code>bronze.load_log</code> has one row per landed file per table; only new files are read.</li>
+  <li><b>Gating</b>: every Silver/Gold step has a signature of its upstream Bronze tables (newest <code>load_id</code>), stored in <code>gold.pipeline_metadata</code> as <code>step:&lt;name&gt;</code>. Hospital steps are named <code>hospital_silver_*</code> / <code>hospital_gold_*</code>. Reference seeds (ICD-10, 506 diseases, dangerous diseases) are gated on the seed file's sha256 and reload only when vendor/csvdyn changes them.</li>
+  <li><b>Writes</b>: each hospital builder (csvdyn's own <code>INSERT … SELECT</code>) runs inside <code>incremental.swapped()</code>: it writes the full result into an empty copy, which is synced into the real table by natural key (insert new, update changed, delete gone). Each table gets an <code>ix_natural_key</code> index for that sync.</li>
+  <li><code>FORCE_FULL_REFRESH=1</code> re-runs every step of both domains.</li>
+</ul>
+
+<h2 id="metabase">5. Metabase</h2>
+<p>One Metabase (clinical-dwh's v0.50.19, app database <code>metabase_app</code> on the warehouse MySQL, Java heap 600 MB), one <code>gold</code> connection as <code>metabase_ro</code>.</p>
+<table>
+<tr><th>Collection</th><th>Built by</th><th>Dashboards</th><th>Re-run</th></tr>
+<tr><td>แดชบอร์ดกลุ่มลูกค้าโรงพยาบาล (Segmentation)</td><td><code>metabase/build_public_dashboards.py</code></td><td>22 public dashboards (clinical-dwh)</td><td>Not idempotent: archive the collection first</td></tr>
+<tr><td>โรงพยาบาล (Hospital)</td><td><code>metabase/hospital/setup_metabase.py</code></td><td>Dashboard OPD, IPD Dashboard, รายงานรายเดือน, เฝ้าระวังโรคติดต่อ (csvdyn)</td><td>Deletes and rebuilds <b>only this collection</b></td></tr>
+</table>
+<div class="note">As before: the hospital script rebuilds its dashboards from code, so save any change made to them in the Metabase UI into the script first. The public scripts are not re-run in normal operation.</div>
+<h3>Changes needed to share one Metabase</h3>
+<ul>
+  <li><b>csvdyn's script deleted every card and dashboard in Metabase.</b> It now deletes only inside its own collection, and puts its dashboards there too (they used to sit at the root).</li>
+  <li><b>clinical-dwh's scripts used hardcoded ids</b>: database 2, collection 3, dashboards 1/2/3/17, cards 1–10 and field ids such as 534. In a shared Metabase those can belong to the hospital side (add_enhancements.py would have edited hospital card 2), and on any fresh Metabase they are simply wrong. They are now looked up by name (<code>metabase/_ids.py</code>).</li>
+  <li><b>csvdyn's dashboard filters were in Metabase 0.52's format</b> (<code>[…, {"stage-number": 0}]</code>), which 0.50.19 rejects: 30 hospital cards failed with "invalid tuple size 3". They use the 0.50 form now.</li>
+  <li>The hospital script waits for the hospital tables instead of an exact gold table count, reuses the shared admin account (<code>MB_EMAIL</code>/<code>MB_PASSWORD</code>), and changes the instance-wide landing page only with <code>HOSPITAL_SET_HOMEPAGE=1</code>.</li>
+</ul>
+<div class="note">Gold now also holds hashed HN/VN/AN at row level (csvdyn's facts). Viewers who should only see the catchment dashboards should be kept out of the Hospital collection with Metabase's collection permissions.</div>
+
+<h2 id="runbook">6. Runbook</h2>
+<h3>Start the stack</h3>
+<pre><code>docker compose up -d warehouse-db landing-zone metabase
+docker compose build elt-runner            # after any code change</code></pre>
+<p>If ports 8333/8888/3000 are taken: <code>LANDING_S3_HOST_PORT=8343 LANDING_FILER_UI_HOST_PORT=8898 docker compose …</code> on every command.</p>
+<h3>Run the pipeline</h3>
+<pre><code>docker compose run --rm elt-runner                                          # both domains (hospital first)
+docker compose run --rm elt-runner python run_pipeline.py --domain hospital  # seconds; schedule e.g. every 15 min
+docker compose run --rm elt-runner python run_pipeline.py --domain public    # daily; ~20 min, mostly asking sites for news</code></pre>
+<h3>Load hospital files (until the upload page exists)</h3>
+<pre><code>docker compose run --rm -v "C:\path\to\csvdyn\output:/in:ro" --entrypoint sh elt-runner -c "python land_hospital_file.py /in/*.processed.csv"
+# revenue reports without the month in the original file name:
+docker compose run --rm -v "C:\path:/in:ro" --entrypoint python elt-runner land_hospital_file.py --month 2026-11 /in/x.processed.csv
+docker compose run --rm elt-runner python run_pipeline.py --domain hospital</code></pre>
+<pre><code>-- what was loaded, what was refused
+SELECT table_name, COUNT(*), MAX(loaded_at) FROM bronze.load_log GROUP BY table_name;
+SELECT * FROM bronze.hospital_rejected_file ORDER BY rejected_at DESC;</code></pre>
+<h3>ML, then the dashboard aggregates</h3>
+<pre><code>cd ..\ML; docker compose build ml-runner; docker compose run --rm ml-runner
+cd ..\kmch-bi
+docker compose run --rm --no-deps --entrypoint python elt-runner -c "import run_pipeline; run_pipeline.segmentation_step()"</code></pre>
+<h3>Metabase</h3>
+<pre><code>set MB_URL=http://localhost:3000
+set MB_EMAIL=...   &amp; set MB_PASSWORD=...
+python metabase\hospital\setup_metabase.py      # hospital dashboards (on a new Metabase it also does first-run setup)
+python metabase\build_public_dashboards.py      # only on a Metabase without the 22 public dashboards
+python metabase\verify_cards.py                 # every card, as its dashboard runs it</code></pre>
+
+<h2 id="cutover">7. Cutover from the old stacks</h2>
+<p>Nothing below changes or deletes anything belonging to clinical-dwh or csvdyn; their volumes stay as a fallback.</p>
+<ol>
+  <li><b>Config.</b> Copy <code>clinical-dwh\.env</code> and <code>clinical-dwh\seaweedfs_s3_config.json</code> into kmch-bi and add <code>ENVIRONMENT=production</code>. Copy <code>clinical-dwh\external-inputs\dds_health_region\</code> too (gitignored).</li>
+  <li><b>Stop clinical-dwh</b> (not <code>down -v</code>): <code>cd ..\clinical-dwh; docker compose stop</code>.</li>
+  <li><b>Copy its two volumes</b> into kmch-bi's (a copy, the originals are kept). This keeps the warehouse as it is: the kmch-ml history in <code>gold.ml_*</code>, surrogate keys, and the 22 public dashboards in <code>metabase_app</code>.
+<pre><code>docker volume create kmch-bi_warehouse_db_data
+docker volume create kmch-bi_landing_zone_data
+docker run --rm -v clinical-dwh_warehouse_db_data:/from:ro -v kmch-bi_warehouse_db_data:/to alpine cp -a /from/. /to/
+docker run --rm -v clinical-dwh_landing_zone_data:/from:ro -v kmch-bi_landing_zone_data:/to alpine cp -a /from/. /to/</code></pre></li>
+  <li><b>Start kmch-bi</b> and run the public domain once: <code>docker compose up -d warehouse-db landing-zone metabase</code>, then <code>docker compose run --rm elt-runner python run_pipeline.py --domain public</code>. It should skip almost everything; it also applies the kmch-ml grants.</li>
+  <li><b>Hospital data, rebuilt from csvdyn's uploads.</b> Start only csvdyn's file store (<code>cd ..\csvdyn\data_platform; docker compose up -d seaweedfs</code>; its host ports are not needed), export, land, load:
+<pre><code>docker compose run --rm --no-deps --network csvdyn-platform_default -v "%CD%\csvdyn_export:/out" -e SRC_ACCESS_KEY=&lt;SEAWEEDFS_PIPELINE_ACCESS_KEY&gt; -e SRC_SECRET_KEY=&lt;SEAWEEDFS_PIPELINE_SECRET_KEY&gt; --entrypoint python elt-runner export_csvdyn_uploads.py --endpoint http://seaweedfs:8333 --bucket csvdyn-uploads /out
+docker compose run --rm -v "%CD%\csvdyn_export:/in:ro" --entrypoint sh elt-runner -c "python land_hospital_file.py /in/*.processed.csv"
+docker compose run --rm elt-runner python run_pipeline.py --domain hospital</code></pre>
+  Then stop csvdyn's stack (<code>docker compose stop</code>).</li>
+  <li><b>Dashboards.</b> <code>python metabase\hospital\setup_metabase.py</code> (adds the Hospital collection next to the existing public dashboards), then <code>python metabase\verify_cards.py</code>.</li>
+  <li><b>ML.</b> Run kmch-ml as usual and check it writes its three tables (section 9).</li>
+</ol>
+
+<h2 id="verification">8. Verification (2026-12-30, cloud test machine)</h2>
+<div class="kpis">
+  <div class="kpi"><b>46 / 46</b><span>hospital silver+gold tables identical to csvdyn's own pipeline</span></div>
+  <div class="kpi"><b>99 / 99</b><span>hospital card runs OK, with data</span></div>
+  <div class="kpi"><b>251 / 0</b><span>card runs, both domains / errors</span></div>
+  <div class="kpi"><b>~1 s</b><span>hospital run with nothing new (44 steps skipped)</span></div>
+</div>
+<ul>
+  <li><b>Parity.</b> csvdyn's mock data (39 files, 54,869 rows) went through csvdyn, the landing zone and the incremental pipeline. csvdyn's original full-rebuild SQL was run on the same Bronze rows in a separate MySQL. All 17 silver and 29 gold tables matched in row count and content checksum (dim_date compared with dim_day).</li>
+  <li><b>Incremental.</b> An immediate rerun skipped every step. An overlapping OPD re-export (3,000 old rows, 5 with a changed payor, 3 new visits) gave silver +3 inserted, ~5 updated, no duplicates. A corrected re-upload of the same top-diagnosis file replaced the older version (~1 updated). A file with an un-hashed HN and a file whose CSV did not match its manifest were both rejected with the reason, and not retried. Exporting csvdyn's bucket and re-landing skipped a duplicate and kept a revenue report's month.</li>
+  <li><b>Metabase.</b> Both sets of dashboards built into one Metabase, hospital first (the order that exposes the id clashes): 4 hospital and 22 public dashboards. Every card was run through its dashboard with the filters' defaults: 251 runs, 0 errors.</li>
+</ul>
+<div class="note"><b>What this test could not cover.</b> The DOE, DOPA, HDC, NSO and BMA sites refuse connections from the cloud test machine, so the public domain ran with only DDS, OSRM, the boundary data and the file-based inputs, and kmch-ml did not run. 59 public cards came back empty for that reason (ML outputs, migrant workers, income, community, factories, HDC). They ran without error, so their SQL and wiring work against the real schema, but their numbers were not checked. Do that on the real machine after the cutover with <code>metabase\verify_cards.py</code>, whose empty list there should shrink to the DIW factory cards. The test image also used a stand-in for the <code>mysql</code> client, because the build machine could not reach the Debian mirror; the real Dockerfile is unchanged.</div>
+
+<h2 id="issues">9. Known issues</h2>
+<ul>
+  <li><b>kmch-ml was not readable</b> during the merge (private repository). The compose file keeps clinical-dwh's container names, network name and DB accounts so ml-runner should need no change. Confirm on the first ML run; if ML's compose names the network differently, change <code>networks.cdw-net.name</code> here, not ML.</li>
+  <li><b>Fixed: clinical-dwh could not start on a brand-new database volume.</b> Its init script granted INSERT on the three ML tables before they existed (<code>ERROR 1146</code>), which aborted the script. The grants now run in the pipeline after the tables are created (<code>sql/gold/20_grant_ml_writeback.sql</code>). Existing volumes were never affected.</li>
+  <li>A cold public run stops at Silver if DOE returns nothing, and every Gold step after it is skipped (clinical-dwh behaviour, unchanged).</li>
+  <li>DIW is down (HTTP 500): industrial figures come from the October 2026 snapshot; factory cards are empty until it recovers.</li>
+  <li>ML4 cluster numbers change between runs: refer to clusters by profile name.</li>
+  <li>Open items carried from csvdyn (HTTPS, backups, ward bed list, gender in the OPD export) and the upload page: <a href="../TODO.md">TODO.md</a>.</li>
+</ul>
+</main>
+</div>
+</body>
+</html>

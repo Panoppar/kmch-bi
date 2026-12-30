@@ -1,0 +1,256 @@
+name: kmch-bi
+
+# ============================================================================
+# kmch-bi: one warehouse, two domains (see docs/kmch-bi.html)
+#   public   -- government data for catchment planning (from clinical-dwh)
+#   hospital -- csvdyn de-identified hospital reports (from csvdyn)
+#
+# Container names, the network name and the DB accounts are kept from
+# clinical-dwh on purpose, so the kmch-ml (ML repo) runner keeps working
+# against this stack without changes. Stop the old clinical-dwh stack before
+# starting this one: the names would clash.
+#
+# Regional Health & Population Data Warehouse — orchestration
+#
+#   warehouse-db  : MySQL DWH hosting the bronze / silver / gold schemas,
+#                   fully populated. 12 sources (10 live, 2 file-based for a
+#                   deliberate, scoped set of gaps -- see
+#                   docs/clinical-dwh.html), 38+ Bronze/Silver
+#                   tables, 18+ Gold tables feeding 4 Metabase dashboards.
+#   elt-runner    : one-shot Python job that executes the full
+#                   Bronze -> Silver -> Gold pipeline, then exits (run
+#                   again any time with `docker compose run --rm elt-runner`)
+#   metabase      : BI tool, connects ONLY to warehouse-db.gold via the
+#                   read-only metabase_ro account.
+#   landing-zone  : S3-compatible landing zone (SeaweedFS -- MinIO's free
+#                   container distribution was discontinued across every
+#                   registry as of this build, confirmed by direct testing)
+#                   for every live-API/file-based Bronze source. Raw
+#                   responses land here, versioned and content-hashed (see
+#                   pipeline/landing_store.py), before Bronze shreds them
+#                   into tables -- elt-runner itself never writes these
+#                   bytes to its own container filesystem.
+#
+# Logging: every service caps its own json-file log at a small, fixed size
+# (x-logging below) -- Docker's default driver has no cap at all, and on a
+# small production VM an unbounded log (especially elt-runner's per-request
+# HDC crawl chatter, ~1,100 requests/run) can fill the disk over time
+# unnoticed. 3MB x 2 files = 6MB worst case per service; deliberately tight
+# since these logs are for transient troubleshooting, not an audit trail
+# (every pipeline run's real provenance already lives in the warehouse
+# itself -- ingestion_batch_id, source_file_name, ingested_at on every
+# Bronze row, plus the versioned landing zone).
+# ============================================================================
+
+x-logging: &default-logging
+  driver: "json-file"
+  options:
+    max-size: "3m"
+    max-file: "2"
+
+services:
+
+  warehouse-db:
+    image: mysql:8.0
+    container_name: cdw-warehouse-db
+    restart: unless-stopped
+    logging: *default-logging
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DWH_DB_ROOT_PASSWORD}
+      MYSQL_USER: ${DWH_DB_USER}
+      MYSQL_PASSWORD: ${DWH_DB_PASSWORD}
+      TZ: Asia/Bangkok
+    ports:
+      # Bound to loopback only -- nothing outside this host needs direct DB
+      # access; Metabase reaches it over the internal cdw-net bridge network
+      # regardless of this binding. Safe for local dev too (localhost
+      # resolves to 127.0.0.1), and means nothing here is reachable from a
+      # VM's public interface unless deliberately changed.
+      - "127.0.0.1:${DWH_DB_HOST_PORT}:3306"
+    volumes:
+      - warehouse_db_data:/var/lib/mysql
+      # Bootstraps empty bronze/silver/gold schemas + grants on first boot
+      - ./sql/00_init_schemas_and_grants.sql:/docker-entrypoint-initdb.d/00_init_schemas_and_grants.sql:ro
+    # binlog_expire_logs_seconds=259200 (3 days): binary logging is on by
+    # default with no purge policy, and this project's full-refresh pipeline
+    # design (every table drop+recreate+reload, every run) generates a new
+    # binlog segment every single run -- confirmed live this accumulated to
+    # 47GB+ (69 files) across this session's repeated runs, versus the
+    # warehouse's actual bronze+silver+gold data footprint of ~266MB. Not
+    # disabled outright (binlog_expire_logs_seconds requires logging to stay
+    # on) in case point-in-time recovery or replication is wanted later --
+    # backups today go through mysqldump, not binlog replay, so 3 days is
+    # just a safety margin, not a real recovery-window requirement.
+    #
+    # innodb_max_undo_log_size=256MB (default 1GB): the full-refresh pipeline
+    # design's bulk DROP+CREATE+reload cycles generate heavy undo-log churn
+    # every run. Confirmed live 2026-12-24: undo_001 had grown to 833MB (52%
+    # of the entire data volume) while sitting just under the 1GB default
+    # threshold, so InnoDB's auto-truncate (innodb_undo_log_truncate=ON by
+    # default) never triggered. Lowering the threshold makes it actually
+    # truncate back down after ordinary daily runs instead of only at 1GB --
+    # existing bloat from this session's unusually heavy multi-run testing
+    # will shrink over the next few purge cycles under normal single-run-
+    # per-day production use, not instantly.
+    command: --default-authentication-plugin=mysql_native_password --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci --binlog_expire_logs_seconds=259200 --innodb_max_undo_log_size=268435456
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${DWH_DB_ROOT_PASSWORD}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks:
+      - cdw-net
+    # 1GB: measured idle ~370-700MB (docs/clinical-dwh.html
+    # #5) -- this leaves real headroom over observed usage, not a tight fit.
+    deploy:
+      resources:
+        limits:
+          memory: 1g
+
+  elt-runner:
+    build:
+      context: ./pipeline
+    container_name: cdw-elt-runner
+    logging: *default-logging
+    environment:
+      DWH_DB_HOST: ${DWH_DB_HOST}
+      DWH_DB_PORT: ${DWH_DB_PORT}
+      DWH_DB_USER: root
+      DWH_DB_PASSWORD: ${DWH_DB_ROOT_PASSWORD}
+      LANDING_ENDPOINT: ${LANDING_ENDPOINT}
+      LANDING_ACCESS_KEY: ${LANDING_ACCESS_KEY}
+      LANDING_SECRET_KEY: ${LANDING_SECRET_KEY}
+      LANDING_BUCKET: ${LANDING_BUCKET}
+    volumes:
+      - ./sql:/app/sql:ro
+      - ./external-inputs:/app/external-inputs:ro
+      # csvdyn, pinned as a git submodule: rules.yaml, the hash checks and
+      # the ICD-10 / disease reference seeds for the hospital domain
+      - ./vendor/csvdyn:/app/vendor/csvdyn:ro
+    depends_on:
+      warehouse-db:
+        condition: service_healthy
+      landing-zone:
+        condition: service_healthy
+    networks:
+      - cdw-net
+    # No `restart` on purpose: this is a run-to-completion batch job, not a daemon.
+    profiles: ["etl"]
+    # Pins this warehouse's provisioned CPU budget: 2 vCPU. Matches
+    # extract_load_api_doe_migrant_worker.py's EXTRACT_POOL_SIZE=2 exactly
+    # (confirmed via live testing 2026-12-24 that this is the right-sized
+    # match, not an arbitrary choice -- that extraction step is pure-CPU,
+    # no-I/O-wait work, so 1 worker per core is the real ceiling; neither
+    # fewer nor more workers would extract more throughput from 2 cores).
+    # deploy.resources.limits is honored by plain `docker compose up`
+    # (Compose V2, no Swarm needed), not just under swarm mode.
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          # 1.5GB: measured peak ~700MB post flush_cache() fix (was
+          # 6.13-6.24GB before that fix -- see git log on this file's
+          # neighboring extract_load_api_doe_migrant_worker.py changes),
+          # so this leaves a real ~2x margin over observed peak, not a
+          # bare-minimum cap that would start throttling a normal run.
+          memory: 1.5g
+
+  landing-zone:
+    image: chrislusf/seaweedfs:latest
+    container_name: cdw-landing-zone
+    restart: unless-stopped
+    logging: *default-logging
+    # all-in-one mode (master+volume+filer+S3 gateway) for a single-node
+    # dev landing zone; -s3.config provides the access/secret key pair
+    # elt-runner authenticates with (see seaweedfs_s3_config.json)
+    command: server -dir=/data -s3 -s3.port=8333 -s3.config=/etc/seaweedfs/s3_config.json
+    volumes:
+      - landing_zone_data:/data
+      - ./seaweedfs_s3_config.json:/etc/seaweedfs/s3_config.json:ro
+    ports:
+      # Bound to loopback only -- see warehouse-db's port comment above for why.
+      - "127.0.0.1:${LANDING_S3_HOST_PORT}:8333"
+      # Filer web UI -- SeaweedFS's own browsable file explorer for the
+      # landing zone (folders/objects/metadata, download/preview), the
+      # "server" command already runs it internally, this just exposes it
+      # to the host. http://localhost:${LANDING_FILER_UI_HOST_PORT}
+      - "127.0.0.1:${LANDING_FILER_UI_HOST_PORT}:8888"
+    healthcheck:
+      # 403 Forbidden (unauthenticated GET /) is the correct, healthy
+      # response from the S3 gateway -- wget's -q/-O would treat that as
+      # a failure, so this just confirms the HTTP round-trip completes at
+      # all. 127.0.0.1 (not localhost) avoids an IPv6-first resolution
+      # hang observed in this image.
+      test: ["CMD", "curl", "-s", "-o", "/dev/null", "http://127.0.0.1:8333"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    networks:
+      - cdw-net
+    # 512MB: measured idle/light-I/O ~190MB -- ample margin for this
+    # workload's small per-file traffic.
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+
+  metabase:
+    image: metabase/metabase:v0.50.19
+    container_name: cdw-metabase
+    restart: unless-stopped
+    logging: *default-logging
+    ports:
+      # Bound to loopback by default too -- see warehouse-db's port comment
+      # above. On a VM, reach this via an SSH tunnel for a quick check
+      # (`ssh -L 3000:localhost:3000 user@vm`) or front it with a reverse
+      # proxy (Caddy/nginx + TLS) bound to the VM's public interface and
+      # forwarding to 127.0.0.1:3000 for real end-user access -- Metabase
+      # has no TLS of its own. Change this binding to "0.0.0.0:..." instead
+      # if this host is already behind its own trusted network boundary.
+      - "127.0.0.1:${METABASE_HOST_PORT}:3000"
+    environment:
+      MB_JETTY_PORT: ${MB_JETTY_PORT}
+      JAVA_TIMEZONE: Asia/Bangkok
+      # Explicit heap cap: inside this container the JVM sizes its default max
+      # heap from the host's RAM (~2GB, confirmed 2026-12-30) instead of the
+      # 1GB limit below, so a heavy dashboard could grow past the limit and
+      # get OOM-killed. 600MB heap leaves ~400MB for metaspace/threads.
+      JAVA_OPTS: "-Xmx600m"
+      # App database (dashboards/questions/users/permissions) -- NOT the
+      # default embedded H2, which Metabase's own docs say isn't supported
+      # for production use (no real backup/restore story, not safe under
+      # concurrent writes). Runs on the warehouse's own MySQL server, in a
+      # dedicated metabase_app schema (sql/00_init_schemas_and_grants.sql)
+      # that's completely separate from gold -- this is infrastructure for
+      # the BI tool itself, not warehouse data. No local volume needed for
+      # Metabase's own data anymore -- confirmed H2 is no longer used at
+      # all (both its old default path and the previous metabase_data
+      # mount are empty once MB_DB_TYPE is set).
+      MB_DB_TYPE: mysql
+      MB_DB_DBNAME: metabase_app
+      MB_DB_PORT: ${DWH_DB_PORT}
+      MB_DB_USER: ${DWH_METABASE_APP_USER}
+      MB_DB_PASS: ${DWH_METABASE_APP_PASSWORD}
+      MB_DB_HOST: warehouse-db
+    depends_on:
+      warehouse-db:
+        condition: service_healthy
+    networks:
+      - cdw-net
+    # 1GB: measured idle ~650-700MB -- JVM apps benefit from some slack
+    # over their floor rather than a bare-minimum cap.
+    deploy:
+      resources:
+        limits:
+          memory: 1g
+
+networks:
+  cdw-net:
+    # explicit name = the one clinical-dwh's compose project created, so
+    # kmch-ml's compose, which attaches to it, needs no change
+    name: clinical-dwh_cdw-net
+    driver: bridge
+
+volumes:
+  warehouse_db_data:
+  landing_zone_data:

@@ -1,0 +1,3 @@
+[submodule "vendor/csvdyn"]
+	path = vendor/csvdyn
+	url = https://github.com/Panoppar/csvdyn

@@ -1,0 +1,391 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KMCH Clinical Data Warehouse — Documentation</title>
+<style>
+  :root { --fg:#1d2430; --muted:#5b6677; --line:#dde2ea; --bg:#ffffff; --soft:#f5f7fa; --accent:#1f5fa8; --warn:#9a5b00; --warnbg:#fff6e5; --ok:#1d7a46; }
+  * { box-sizing: border-box; }
+  body { margin:0; font: 15px/1.6 system-ui, -apple-system, "Segoe UI", "Noto Sans Thai", sans-serif; color:var(--fg); background:var(--bg); }
+  .wrap { display:grid; grid-template-columns: 250px 1fr; max-width: 1280px; margin: 0 auto; }
+  nav { position:sticky; top:0; align-self:start; height:100vh; overflow:auto; padding:28px 20px; border-right:1px solid var(--line); font-size:14px; }
+  nav b { display:block; margin-bottom:10px; }
+  nav a { display:block; color:var(--muted); text-decoration:none; padding:3px 0; }
+  nav a:hover { color:var(--accent); }
+  main { padding: 28px 44px 80px; min-width:0; }
+  h1 { font-size: 28px; margin: 0 0 4px; }
+  h2 { font-size: 21px; margin: 44px 0 10px; padding-top: 10px; border-top:1px solid var(--line); }
+  h3 { font-size: 16px; margin: 24px 0 8px; }
+  p, li { max-width: 78ch; }
+  .sub { color:var(--muted); margin:0 0 24px; }
+  code { font: 13px/1.4 ui-monospace, SFMono-Regular, Consolas, monospace; background:var(--soft); padding:1px 5px; border-radius:4px; }
+  pre { background:#0f1722; color:#e6edf3; padding:14px 16px; border-radius:8px; overflow:auto; font: 13px/1.5 ui-monospace, Consolas, monospace; }
+  pre code { background:none; padding:0; color:inherit; }
+  table { border-collapse: collapse; width:100%; margin: 8px 0 16px; font-size: 13.5px; }
+  th, td { border-bottom:1px solid var(--line); padding:6px 8px; text-align:left; vertical-align:top; }
+  th { background:var(--soft); font-weight:600; }
+  td.n, th.n { text-align:right; font-variant-numeric: tabular-nums; white-space:nowrap; }
+  .scroll { max-height: 520px; overflow:auto; border:1px solid var(--line); border-radius:6px; }
+  .scroll table { margin:0; }
+  .scroll th { position:sticky; top:0; }
+  .note { background:var(--warnbg); border-left:4px solid var(--warn); padding:10px 14px; border-radius:4px; margin:12px 0; max-width:86ch; }
+  .ok { color:var(--ok); font-weight:600; }
+  .kpis { display:flex; flex-wrap:wrap; gap:12px; margin:12px 0 18px; }
+  .kpi { border:1px solid var(--line); border-radius:8px; padding:10px 14px; min-width:150px; }
+  .kpi b { display:block; font-size:22px; }
+  .kpi span { color:var(--muted); font-size:13px; }
+  .flow { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:14px 0; font-size:13.5px; }
+  .flow div { border:1px solid var(--line); background:var(--soft); border-radius:6px; padding:6px 10px; }
+  .flow i { color:var(--muted); font-style:normal; }
+  @media (max-width: 900px) { .wrap { grid-template-columns: 1fr; } nav { position:static; height:auto; border-right:0; border-bottom:1px solid var(--line); } main { padding: 20px; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+<nav>
+  <b>KMCH Clinical DWH</b>
+  <a href="#overview">1. Overview</a>
+  <a href="#stack">2. Stack and sizing</a>
+  <a href="#sources">3. Data sources</a>
+  <a href="#schema">4. Warehouse tables</a>
+  <a href="#incremental">5. Incremental loading</a>
+  <a href="#ml">6. ML integration</a>
+  <a href="#bi">7. Metabase dashboards</a>
+  <a href="#runbook">8. Runbook</a>
+  <a href="#comparison">9. Rebuild comparison</a>
+  <a href="#issues">10. Known issues</a>
+</nav>
+<main>
+
+<h1>KMCH Clinical Data Warehouse</h1>
+<p class="sub">Single reference for the <code>clinical-dwh</code> repository and its link to <code>kmch-ml</code>. Last updated 2026-12-30, after the incremental restructure and full rebuild.</p>
+
+<!-- ===================================================================== -->
+<h2 id="overview">1. Overview</h2>
+<p>A local, Docker-based data warehouse for King Mongkut's Chaokhun Thahan Hospital (KMCH) catchment planning. It collects public Thai government data for 312 sub-district units across Bangkok, Samut Prakan and Chachoengsao. Data covers population, migrant workers, factories, disease surveillance, health indicators, income and travel access to KMCH. It serves Metabase dashboards and the <code>kmch-ml</code> area-clustering models.</p>
+<div class="flow">
+  <div>Government APIs + a few files</div><i>→ ingest_*</i>
+  <div>Landing zone<br><small>SeaweedFS, versioned files</small></div><i>→ extract_load_*</i>
+  <div>Bronze<br><small>raw rows</small></div><i>→ transform_silver_*</i>
+  <div>Silver<br><small>cleaned, typed</small></div><i>→ transform_gold_*</i>
+  <div>Gold<br><small>star schema + aggregates</small></div><i>→</i>
+  <div>Metabase · kmch-ml</div>
+</div>
+<ul>
+  <li><b>Landing zone</b> keeps every distinct version of every fetched file, keyed <code>{source}/{stem}__{YYYYMMDD}_{sha8}.{ext}</code>. Identical bytes are never stored twice. Some sources (DOE, DDS) keep no history of their own, so this is the only copy of past reports — <b>never wipe it</b>.</li>
+  <li><b>Bronze</b> mirrors the latest version of each landed file 1:1, untyped.</li>
+  <li><b>Silver</b> cleans, types and conforms Bronze rows.</li>
+  <li><b>Gold</b> holds the dimensional model, area-level aggregates for dashboards, and the ML write-back tables.</li>
+  <li>The whole pipeline is <b>incremental</b>: each run only loads new files and only rebuilds steps whose inputs changed (section 5).</li>
+</ul>
+
+<!-- ===================================================================== -->
+<h2 id="stack">2. Stack and sizing</h2>
+<table>
+<tr><th>Service</th><th>Image</th><th>Role</th><th>Host port (127.0.0.1 only)</th><th>Limits</th></tr>
+<tr><td><code>warehouse-db</code></td><td>mysql:8.0</td><td>Bronze / Silver / Gold schemas + Metabase's app DB</td><td><code>DWH_DB_HOST_PORT</code> (3308)</td><td>1 GB RAM</td></tr>
+<tr><td><code>landing-zone</code></td><td>chrislusf/seaweedfs</td><td>S3-compatible versioned file store</td><td><code>LANDING_S3_HOST_PORT</code> (8333), filer UI <code>LANDING_FILER_UI_HOST_PORT</code> (8888)</td><td>512 MB RAM</td></tr>
+<tr><td><code>elt-runner</code></td><td>built from <code>pipeline/</code></td><td>Runs <code>run_pipeline.py</code> on demand, then exits</td><td>–</td><td>2 vCPU, 1.5 GB RAM</td></tr>
+<tr><td><code>metabase</code></td><td>metabase/metabase:v0.50.19</td><td>Dashboards; reads <code>gold</code> only</td><td><code>METABASE_HOST_PORT</code> (3000)</td><td>1 GB RAM, Java heap capped at 600 MB</td></tr>
+<tr><td><code>ml-runner</code> (kmch-ml repo)</td><td>built from <code>kmch-ml/src</code></td><td>Clustering + labels, writes back to <code>gold.ml_*</code></td><td>–</td><td>2 vCPU, 1 GB RAM</td></tr>
+</table>
+<p>Ports and credentials come from <code>.env</code>. Every port is bound to 127.0.0.1 only. Database accounts are scoped per service: <code>dwh_elt</code> (pipeline, full access to the three schemas), <code>kmch_ml_rw</code> (read Gold, INSERT-only on the three ML tables), and a read-only Metabase account on <code>gold</code>.</p>
+
+<h3>Measured footprint (2 vCPU / 4 GB host)</h3>
+<div class="kpis">
+  <div class="kpi"><b>~2.3–2.8 GB</b><span>worst-case RAM, all services busy</span></div>
+  <div class="kpi"><b>0.74 GB</b><span>pipeline peak (DOE PDFs, 2 workers)</span></div>
+  <div class="kpi"><b>~300 MB</b><span>logical data, three schemas</span></div>
+  <div class="kpi"><b>209 MB</b><span>landing zone (1,662 files)</span></div>
+</div>
+<ul>
+  <li><b>CPU.</b> Only the DOE PDF parsing and the ML runs use both cores. <code>EXTRACT_POOL_SIZE=2</code> matches the 2-vCPU cap, one PDF per core. Fewer cores slow the batch down but don't break it.</li>
+  <li><b>Disk.</b> Logical data barely grows day to day, because the sources mostly republish known periods. The landing zone grows only when a source publishes genuinely new content. DDS used to re-land identical PDFs every day (~50 MB/day); it now skips them when the parsed table is unchanged.</li>
+  <li><b>Metabase heap.</b> Inside this container Java sizes its default heap from the host's RAM (~2 GB), not the 1 GB container limit, so <code>JAVA_OPTS=-Xmx600m</code> caps it. Running every card on all 22 dashboards peaked at about 780–850 MB with no restarts.</li>
+  <li><b>MySQL settings.</b> <code>innodb_max_undo_log_size=256M</code> stops the undo tablespace creeping toward 1 GB. Binary logs are kept 3 days.</li>
+</ul>
+
+<!-- ===================================================================== -->
+<h2 id="sources">3. Data sources</h2>
+<p>Every source goes through the landing zone. "Updates" is how often the publisher changes the data, as observed in December 2026.</p>
+<table>
+<tr><th>Source</th><th>Endpoint / file</th><th>Type</th><th>Updates</th><th>Bronze table</th><th>Status</th></tr>
+<tr><td>MOPH HDC health indicators</td><td><code>api-hdc.moph.go.th</code></td><td>JSON API</td><td>Daily, current fiscal year</td><td><code>api_hdc_report_catalog</code>, <code>api_hdc_observations</code></td><td class=ok>OK</td></tr>
+<tr><td>DDS disease ranking (per province)</td><td>DDC "priority" PDF endpoint</td><td>API → PDF</td><td>Weekly within one reporting year; DDS serves one year at a time and keeps no archive</td><td><code>api_dds_disease_ranking</code></td><td class=ok>OK — switched to 2026 on 2026-12-30</td></tr>
+<tr><td>DDS health-region reports (skr6, skr13)</td><td><code>external-inputs/dds_health_region/</code></td><td>File (PDF)</td><td>Fixed archive, stand-in while the live endpoint was down</td><td><code>dds_health_region_disease_report</code></td><td class=ok>OK</td></tr>
+<tr><td>DOE migrant-worker permits</td><td><code>doe.go.th</code> monthly statistics PDFs</td><td>Web → PDF</td><td>Monthly; the site lists only the latest ~20 months</td><td><code>doe_migrant_worker_monthly</code></td><td class=ok>OK — 20 months, old and new layouts</td></tr>
+<tr><td>DOPA population by age</td><td><code>stat.bora.dopa.go.th</code></td><td>Web → text files</td><td>Yearly (December reference month)</td><td><code>dopa_population_year</code></td><td class=ok>OK — 2017–2025</td></tr>
+<tr><td>DOPA population supplement 2560–2564</td><td><code>external-inputs/pop_total_supplement_2560_2564.csv</code></td><td>File</td><td>Fixed</td><td><code>dopa_population_supplement</code></td><td class=ok>Kept: the only source for 50 non-Bangkok units in 2019</td></tr>
+<tr><td>DIW factory registry</td><td><code>userdb.diw.go.th/factoryPublic</code></td><td>Web → XLS per district</td><td>Continuous</td><td><code>api_diw_factory</code></td><td><b style="color:#b3261e">DOWN</b> — HTTP 500 (section 10)</td></tr>
+<tr><td>Industrial-concentration snapshot</td><td><code>external-inputs/industrial_concentration_snapshot/</code></td><td>File (aggregates)</td><td>Fixed, October 2026</td><td>logged as <code>industrial_concentration_snapshot</code></td><td>Fallback in use while DIW is down</td></tr>
+<tr><td>NSO household income</td><td>NSO open-data CSV (SFD_SPB0802_66)</td><td>API</td><td>Survey cycle (about every 2 years)</td><td><code>api_nso_income</code></td><td class=ok>OK</td></tr>
+<tr><td>BMA community registry</td><td>BMA open-data portal, 3 fiscal-year resources</td><td>API (CKAN)</td><td>Yearly</td><td><code>api_bma_community</code></td><td class=ok>OK (Bangkok only)</td></tr>
+<tr><td>Admin boundaries (sub-district, district, polygons)</td><td>Thailand ADM3 v1.0.0 release on GitHub</td><td>Download</td><td>Static (pinned release)</td><td><code>geo_boundary_*</code></td><td class=ok>OK</td></tr>
+<tr><td>Travel time to KMCH</td><td>OSRM public demo server</td><td>API</td><td>On demand (road network changes slowly)</td><td><code>geo_travel_matrix</code></td><td>OK — demo server, no SLA</td></tr>
+<tr><td>BMA zone → district map</td><td><code>external-inputs/bma_zone_districts.csv</code></td><td>File</td><td>Only if DOE reorganises its offices</td><td><code>bma_zone_districts</code></td><td class=ok>OK</td></tr>
+<tr><td>KMCH catchment places</td><td><code>external-inputs/kmch_catchment_places.csv</code></td><td>File (curated)</td><td>Manual</td><td><code>kmch_catchment_places</code></td><td class=ok>OK</td></tr>
+</table>
+<h3>API alternatives considered but not adopted</h3>
+<ul>
+  <li><b>data.go.th</b> factory and <code>labour7</code> (migrant labour) datasets, as cross-checks for DIW and DOE.</li>
+  <li><b>A self-hosted OSRM</b> instead of the public demo server.</li>
+  <li><b>Longdo Map POI search</b>, to refresh the catchment places. Needs a free API key.</li>
+  <li><b>Open-Meteo weather and PM2.5</b>. Left out by decision: too uniform across units to help clustering, and its history is shorter than the population series.</li>
+</ul>
+
+<!-- ===================================================================== -->
+<h2 id="schema">4. Warehouse tables</h2>
+<p>Row counts as of the 2026-12-30 rebuild. Sizes are data + indexes. DDL lives in <code>sql/{bronze,silver,gold}/</code>. Every table is <code>CREATE TABLE IF NOT EXISTS</code>, so re-running DDL never drops data.</p>
+<div class="scroll"><table>
+<tr><th>Schema</th><th>Table</th><th class=n>Rows</th><th class=n>MB</th><th>How it is loaded</th></tr>
+<tr><td>bronze</td><td><code>api_bma_community</code></td><td class=n>6,027</td><td class=n>3.0</td><td>Per landed file (load_log)</td></tr>
+<tr><td>bronze</td><td><code>api_dds_disease_ranking</code></td><td class=n>3,080</td><td class=n>1.7</td><td>Per landed file (load_log)</td></tr>
+<tr><td>bronze</td><td><code>api_diw_factory</code></td><td class=n>0</td><td class=n>0.0</td><td>Per landed file (load_log)</td></tr>
+<tr><td>bronze</td><td><code>api_hdc_observations</code></td><td class=n>168,262</td><td class=n>73.8</td><td>Per landed file (load_log)</td></tr>
+<tr><td>bronze</td><td><code>api_hdc_report_catalog</code></td><td class=n>116</td><td class=n>0.1</td><td>Per landed file (load_log)</td></tr>
+<tr><td>bronze</td><td><code>api_nso_income</code></td><td class=n>15,400</td><td class=n>13.0</td><td>Per landed file (load_log)</td></tr>
+<tr><td>bronze</td><td><code>bma_zone_districts</code></td><td class=n>50</td><td class=n>0.0</td><td>Per landed file (load_log)</td></tr>
+<tr><td>bronze</td><td><code>dds_health_region_disease_report</code></td><td class=n>200</td><td class=n>0.1</td><td>Per landed file (load_log)</td></tr>
+<tr><td>bronze</td><td><code>doe_migrant_worker_monthly</code></td><td class=n>22,140</td><td class=n>23.1</td><td>Per landed file (load_log)</td></tr>
+<tr><td>bronze</td><td><code>dopa_population_supplement</code></td><td class=n>715</td><td class=n>0.3</td><td>Per landed file (load_log)</td></tr>
+<tr><td>bronze</td><td><code>dopa_population_year</code></td><td class=n>2,758</td><td class=n>1.8</td><td>Per landed file (load_log)</td></tr>
+<tr><td>bronze</td><td><code>geo_boundary_district</code></td><td class=n>928</td><td class=n>0.4</td><td>Per landed file (load_log)</td></tr>
+<tr><td>bronze</td><td><code>geo_boundary_polygon</code></td><td class=n>7,425</td><td class=n>6.5</td><td>Per landed file (load_log)</td></tr>
+<tr><td>bronze</td><td><code>geo_boundary_subdistrict</code></td><td class=n>7,436</td><td class=n>3.2</td><td>Per landed file (load_log)</td></tr>
+<tr><td>bronze</td><td><code>geo_travel_matrix</code></td><td class=n>312</td><td class=n>0.2</td><td>Per landed file (load_log)</td></tr>
+<tr><td>bronze</td><td><code>kmch_catchment_places</code></td><td class=n>1,333</td><td class=n>2.0</td><td>Per landed file (load_log)</td></tr>
+<tr><td>bronze</td><td><code>load_log</code></td><td class=n>1,524</td><td class=n>0.7</td><td>Load register (one row per landed file loaded)</td></tr>
+<tr><td>gold</td><td><code>agg_area_profile</code></td><td class=n>312</td><td class=n>0.1</td><td>Gated; staging swap + natural-key sync</td></tr>
+<tr><td>gold</td><td><code>agg_industrial_concentration_by_unit</code></td><td class=n>281</td><td class=n>0.1</td><td>Gated; staging swap + natural-key sync</td></tr>
+<tr><td>gold</td><td><code>agg_industrial_concentration_by_unit_division</code></td><td class=n>2,622</td><td class=n>0.4</td><td>Gated; staging swap + natural-key sync</td></tr>
+<tr><td>gold</td><td><code>agg_migrant_by_zone_month</code></td><td class=n>240</td><td class=n>0.0</td><td>Gated; staging swap + natural-key sync</td></tr>
+<tr><td>gold</td><td><code>agg_population_trend_by_tier</code></td><td class=n>45</td><td class=n>0.0</td><td>Gated; staging swap + natural-key sync</td></tr>
+<tr><td>gold</td><td><code>agg_segment_summary</code></td><td class=n>6</td><td class=n>0.0</td><td>Gated; staging swap + natural-key sync</td></tr>
+<tr><td>gold</td><td><code>bridge_area_adjacency</code></td><td class=n>890</td><td class=n>0.1</td><td>Gated; staging swap + natural-key sync</td></tr>
+<tr><td>gold</td><td><code>bridge_bma_zone_district</code></td><td class=n>67</td><td class=n>0.0</td><td>Built with dim_bma_zone</td></tr>
+<tr><td>gold</td><td><code>dim_area</code></td><td class=n>312</td><td class=n>0.1</td><td>Insert-if-missing</td></tr>
+<tr><td>gold</td><td><code>dim_bma_zone</code></td><td class=n>12</td><td class=n>0.0</td><td>Upsert on zone_id; bridge rows upserted, stale ones deleted</td></tr>
+<tr><td>gold</td><td><code>dim_catchment_place</code></td><td class=n>1,333</td><td class=n>0.7</td><td>Gated; staging swap + natural-key sync</td></tr>
+<tr><td>gold</td><td><code>dim_date</code></td><td class=n>11</td><td class=n>0.0</td><td>Insert-if-missing</td></tr>
+<tr><td>gold</td><td><code>dim_disease</code></td><td class=n>45</td><td class=n>0.0</td><td>Insert-if-missing</td></tr>
+<tr><td>gold</td><td><code>dim_facility</code></td><td class=n>1</td><td class=n>0.0</td><td>Upsert (single KMCH row)</td></tr>
+<tr><td>gold</td><td><code>dim_geography</code></td><td class=n>301</td><td class=n>0.2</td><td>Insert-if-missing</td></tr>
+<tr><td>gold</td><td><code>dim_hdc_report</code></td><td class=n>116</td><td class=n>0.1</td><td>Insert-if-missing</td></tr>
+<tr><td>gold</td><td><code>dim_industry</code></td><td class=n>0</td><td class=n>0.0</td><td>Insert-if-missing</td></tr>
+<tr><td>gold</td><td><code>dim_industry_division</code></td><td class=n>34</td><td class=n>0.0</td><td>Static seed</td></tr>
+<tr><td>gold</td><td><code>dim_tambon_unit_xwalk</code></td><td class=n>323</td><td class=n>0.1</td><td>Gated; staging swap + natural-key sync</td></tr>
+<tr><td>gold</td><td><code>fact_community_population</code></td><td class=n>6,027</td><td class=n>3.4</td><td>High-water mark + upsert</td></tr>
+<tr><td>gold</td><td><code>fact_disease_ranking</code></td><td class=n>3,144</td><td class=n>0.8</td><td>High-water mark + upsert</td></tr>
+<tr><td>gold</td><td><code>fact_factory</code></td><td class=n>0</td><td class=n>0.1</td><td>High-water mark + upsert, closed factories pruned</td></tr>
+<tr><td>gold</td><td><code>fact_hdc_observation</code></td><td class=n>8,967</td><td class=n>2.9</td><td>High-water mark + upsert</td></tr>
+<tr><td>gold</td><td><code>fact_hdc_weekly_observation</code></td><td class=n>65,124</td><td class=n>18.6</td><td>Gated; staging swap + natural-key sync</td></tr>
+<tr><td>gold</td><td><code>fact_hospital_access</code></td><td class=n>312</td><td class=n>0.0</td><td>Gated; staging swap + natural-key sync</td></tr>
+<tr><td>gold</td><td><code>fact_income</code></td><td class=n>15,400</td><td class=n>10.8</td><td>High-water mark + upsert</td></tr>
+<tr><td>gold</td><td><code>fact_migrant_worker_permit</code></td><td class=n>3,408</td><td class=n>0.7</td><td>Gated; staging swap + natural-key sync</td></tr>
+<tr><td>gold</td><td><code>fact_population_by_area</code></td><td class=n>2,808</td><td class=n>0.7</td><td>Gated; staging swap + natural-key sync</td></tr>
+<tr><td>gold</td><td><code>ml4_area_priority</code></td><td class=n>312</td><td class=n>0.2</td><td>Append-only, written by kmch-ml (AUCC-R1)</td></tr>
+<tr><td>gold</td><td><code>ml_area_community_type</code></td><td class=n>1,872</td><td class=n>0.7</td><td>Append-only, written by kmch-ml</td></tr>
+<tr><td>gold</td><td><code>ml_area_profile_cluster</code></td><td class=n>312</td><td class=n>0.1</td><td>Append-only, written by kmch-ml (one set per run_date)</td></tr>
+<tr><td>gold</td><td><code>pipeline_metadata</code></td><td class=n>26</td><td class=n>0.0</td><td>Step signatures + high-water marks</td></tr>
+<tr><td>gold</td><td><code>vw_ml_area_community_type_wide</code></td><td class=n>–</td><td class=n>–</td><td>View</td></tr>
+<tr><td>silver</td><td><code>api_bma_community</code></td><td class=n>6,027</td><td class=n>2.5</td><td>Row-hash delta + superseded rows pruned</td></tr>
+<tr><td>silver</td><td><code>api_dds_disease_ranking</code></td><td class=n>3,080</td><td class=n>0.9</td><td>Row-hash delta + superseded rows pruned</td></tr>
+<tr><td>silver</td><td><code>api_diw_factory</code></td><td class=n>0</td><td class=n>0.1</td><td>Row-hash delta + superseded rows pruned</td></tr>
+<tr><td>silver</td><td><code>api_hdc_observations</code></td><td class=n>168,262</td><td class=n>105.8</td><td>Row-hash delta + superseded rows pruned</td></tr>
+<tr><td>silver</td><td><code>api_nso_income</code></td><td class=n>15,400</td><td class=n>14.1</td><td>Row-hash delta + superseded rows pruned</td></tr>
+<tr><td>silver</td><td><code>dds_health_region_disease_report</code></td><td class=n>200</td><td class=n>0.1</td><td>Row-hash delta + superseded rows pruned</td></tr>
+<tr><td>silver</td><td><code>doe_migrant_worker_permit_monthly</code></td><td class=n>3,408</td><td class=n>0.7</td><td>Gated; staging swap + natural-key sync</td></tr>
+<tr><td>silver</td><td><code>dopa_population_by_unit_year</code></td><td class=n>2,808</td><td class=n>1.7</td><td>Gated; staging swap + natural-key sync</td></tr>
+<tr><td>silver</td><td><code>geo_boundary_district</code></td><td class=n>928</td><td class=n>0.2</td><td>Gated; staging swap + natural-key sync</td></tr>
+<tr><td>silver</td><td><code>geo_boundary_subdistrict</code></td><td class=n>7,436</td><td class=n>1.8</td><td>Gated; staging swap + natural-key sync</td></tr>
+<tr><td>silver</td><td><code>geo_travel_matrix</code></td><td class=n>312</td><td class=n>0.1</td><td>Gated; staging swap + natural-key sync</td></tr>
+<tr><td>silver</td><td><code>kmch_catchment_places</code></td><td class=n>1,333</td><td class=n>0.8</td><td>Gated; staging swap + natural-key sync</td></tr>
+</table></div>
+<p>The view <code>gold.vw_ml_area_community_type_wide</code> pivots the latest ML community labels to one row per unit (columns <code>cl_g1…cl_d3</code>).</p>
+
+<!-- ===================================================================== -->
+<h2 id="incremental">5. Incremental loading</h2>
+<p>Code: <code>pipeline/incremental.py</code>, wired up in <code>pipeline/run_pipeline.py</code>.</p>
+<h3>Bronze — per landed file</h3>
+<ul>
+  <li><code>bronze.load_log</code> records each landed file loaded into each Bronze table. It holds the table, the file key, a hash and the row count.</li>
+  <li>Loaders ask <code>pending_keys()</code> which files are new and skip the rest. For a new file, <code>replace_stem()</code> first deletes the rows of any older version of the same file, then the new rows are inserted and logged with <code>log_load()</code>. Bronze therefore always holds exactly the latest version of each file.</li>
+  <li>A file that yields 0 rows is still logged, so slow parses (DOE PDFs) aren't retried every run.</li>
+</ul>
+<h3>Silver and Gold — gated steps</h3>
+<ul>
+  <li>Each step is wrapped in <code>incremental.gated(step, fn, bronze_tables, extra_sql)</code>.</li>
+  <li>The step's <b>input signature</b> is a hash of the newest <code>load_log</code> id of each upstream Bronze table, plus any extra checks. One example: the segmentation step includes kmch-ml's latest <code>run_date</code> and the industrial aggregates.</li>
+  <li>The signature is stored in <code>gold.pipeline_metadata</code> as <code>step:&lt;name&gt;</code>. If it hasn't changed, the step logs "inputs unchanged, skipped".</li>
+  <li><code>FORCE_FULL_REFRESH=1</code> runs every step regardless.</li>
+</ul>
+<h3>Three ways a step writes</h3>
+<ol>
+  <li><b>Row-hash delta</b> (NSO, BMA, DIW, DDS, DDS-HR, HDC Silver). New or changed rows are appended by hash, then <code>prune_superseded()</code> deletes rows whose hash no longer comes out of any current Bronze row. Without the prune these tables only ever grew: the old warehouse held about 20,000 stale HDC values.</li>
+  <li><b>High-water mark + upsert</b> (<code>fact_income</code>, <code>fact_factory</code>, <code>fact_disease_ranking</code>, <code>fact_hdc_observation</code>, <code>fact_community_population</code>). Only Silver rows newer than the last processed batch are merged in. Factories no longer in DIW's registry are deleted from <code>fact_factory</code>; that delete is skipped if Silver is empty, so an outage never wipes Gold.</li>
+  <li><b>Staging swap + natural-key sync</b> (all other Silver/Gold builders, via <code>incremental.swapped()</code>).
+    <ul>
+      <li>The real table is swapped out by an atomic <code>RENAME</code> for an empty copy.</li>
+      <li>The unchanged builder writes its full result into that copy.</li>
+      <li>The tables are swapped back, and <code>sync_table()</code> applies only the difference by natural key: insert new, update changed (compared with <code>&lt;=&gt;</code>), delete missing.</li>
+      <li>Surrogate keys of existing rows never change, and the log reports <code>+inserted ~updated -deleted</code>.</li>
+    </ul>
+  </li>
+</ol>
+<div class="note"><b>Verified 2026-12-30.</b> A cold build from an empty warehouse, then an immediate second run. The second run skipped every gated step and synced +0/~0/−0 everywhere. Its only changes were two HDC files MOPH published between the runs.</div>
+
+<!-- ===================================================================== -->
+<h2 id="ml">6. ML integration (kmch-ml)</h2>
+<ul>
+  <li><code>kmch-ml</code> reads Gold, computes features, and writes three append-only tables (one set of rows per <code>run_date</code>):
+    <ul>
+      <li><code>ml_area_profile_cluster</code>: ML4, rule <code>ML4-R4</code>, k=6 k-means with Thai profile names and bootstrap stability.</li>
+      <li><code>ml_area_community_type</code>: six rule-based community labels CL-G1/G2/G3 (geography) and CL-D1/D2/D3 (demography).</li>
+      <li><code>ml4_area_priority</code>: AUCC-R1, a parallel clustering with gap-statistic k selection, plus a priority score and recommended action for in-service units.</li>
+    </ul>
+  </li>
+  <li>The write-back is INSERT IGNORE on <code>(area_key, run_date)</code>, so a second run on the same day is silently ignored. To redo a day's run, delete that <code>run_date</code> from all three tables first.</li>
+  <li>After an ML run, rebuild the dashboard aggregates with <code>run_pipeline.segmentation_step()</code> (runbook below). It only runs if the ML <code>run_date</code> or its other inputs changed.</li>
+</ul>
+
+<!-- ===================================================================== -->
+<h2 id="bi">7. Metabase dashboards</h2>
+<p>Built by the scripts in <code>metabase/</code>. Cards query <code>gold</code> only, and none hard-codes a cluster number: clusters are resolved live by size or profile name.</p>
+<table>
+<tr><th class=n>#</th><th>Dashboard</th><th class=n>#</th><th>Dashboard</th></tr>
+<tr><td class=n>1</td><td>ภาพรวมผู้บริหาร (Executive Overview)</td><td class=n>12</td><td>ชุมชนและโรคเชิงลึก (Community &amp; Disease Deep-Dive)</td></tr>
+<tr><td class=n>2</td><td>กลุ่มลูกค้าและผล ML (Segmentation &amp; ML)</td><td class=n>13</td><td>แรงงานต่างด้าวเชิงลึก (Migrant Worker Deep-Dive)</td></tr>
+<tr><td class=n>3</td><td>ปฏิบัติการและพื้นที่ (Operational / Outreach)</td><td class=n>14</td><td>การนำผล ML ไปใช้จริง (ML Action Dashboard)</td></tr>
+<tr><td class=n>4</td><td>ข้อมูลพื้นฐาน (Basic Reference)</td><td class=n>15</td><td>ภาพรวมสำหรับผู้บริหาร (Executive Cockpit)</td></tr>
+<tr><td class=n>5</td><td>เศรษฐกิจและชุมชน (Economic &amp; Community Source Data)</td><td class=n>16</td><td>พื้นที่และปัจจัยภายนอกเชิงลึก (Spatial &amp; External Intelligence)</td></tr>
+<tr><td class=n>6</td><td>สุขภาพและข้อมูลอ้างอิง (Health &amp; Reference Source Data)</td><td class=n>17</td><td>ตารางปฏิบัติการเชิงพื้นที่ (Action Matrix)</td></tr>
+<tr><td class=n>7</td><td>เครือข่ายพื้นที่ใกล้เคียง (Area Adjacency)</td><td class=n>18</td><td>แนวโน้มและคาดการณ์ความต้องการ (Seasonal Trend &amp; Demand Forecast)</td></tr>
+<tr><td class=n>8</td><td>สถานะข้อมูลและไปป์ไลน์ (Data Quality &amp; Pipeline Health)</td><td class=n>19</td><td>เครือข่ายพื้นที่ใกล้เคียงและความเสี่ยงลาม (Risk Spillover)</td></tr>
+<tr><td class=n>9</td><td>ประชากรเชิงลึก (Population Deep-Dive)</td><td class=n>20</td><td>การตลาดเชิงพื้นที่และความใกล้คู่แข่ง (Market Outreach)</td></tr>
+<tr><td class=n>10</td><td>โรงงานเชิงลึก (Factory Deep-Dive)</td><td class=n>22</td><td>โปรไฟล์พื้นที่ในรัศมี core (Core Catchment Profiles)</td></tr>
+<tr><td class=n>11</td><td>รายได้เชิงลึก (Income Deep-Dive)</td><td class=n>23</td><td>รายชื่อพื้นที่ลำดับความสำคัญ (AUCC-R1 Priority Worklist)</td></tr>
+</table>
+<div class="note">While DIW is down, the factory lists on dashboard 10 (and any card counting <code>fact_factory</code> rows) are empty. Industrial-concentration figures still show, from the October snapshot.</div>
+
+<!-- ===================================================================== -->
+<h2 id="runbook">8. Runbook</h2>
+<h3>Start the stack</h3>
+<pre><code>cd clinical-dwh
+docker compose up -d warehouse-db landing-zone metabase</code></pre>
+<p>If another project already uses ports 8333/8888/3000, override them for every <code>docker compose</code> command in this repo:</p>
+<pre><code>LANDING_S3_HOST_PORT=8343 LANDING_FILER_UI_HOST_PORT=8898 docker compose ...</code></pre>
+<h3>Run the pipeline (incremental)</h3>
+<pre><code>docker compose build elt-runner        # after any code change
+docker compose run --rm elt-runner      # ingest → Bronze → Silver → Gold</code></pre>
+<p>A no-change run spends most of its ~20 minutes asking the HDC and DOE websites whether anything is new. The loads and transforms themselves are skipped.</p>
+<h3>Run ML, then refresh the dashboard aggregates</h3>
+<pre><code>cd ../ML &amp;&amp; docker compose build ml-runner &amp;&amp; docker compose run --rm ml-runner
+cd ../clinical-dwh
+docker compose run --rm --no-deps --entrypoint python elt-runner \
+  -c "import run_pipeline; run_pipeline.segmentation_step()"</code></pre>
+<h3>Force a full rebuild</h3>
+<pre><code>docker compose run --rm -e FORCE_FULL_REFRESH=1 elt-runner</code></pre>
+<p>This re-runs every Silver/Gold step. Bronze still only loads files not in <code>load_log</code>. To rebuild everything from the landing zone, drop the tables of the <code>bronze</code>, <code>silver</code> and <code>gold</code> schemas (including <code>load_log</code> and <code>pipeline_metadata</code>), then run the pipeline twice.</p>
+<ul>
+  <li>The first run creates <code>gold.pipeline_metadata</code> early, in the Bronze DDL phase, because the gating reads it from Silver on.</li>
+  <li>Never delete the landing-zone volume: the DOE, DDS and DIW history it holds can't be downloaded again.</li>
+</ul>
+<h3>Check what happened</h3>
+<pre><code>SELECT target_table, last_processed_at FROM gold.pipeline_metadata ORDER BY last_processed_at DESC;
+SELECT table_name, COUNT(*), MAX(loaded_at) FROM bronze.load_log GROUP BY table_name;</code></pre>
+
+<!-- ===================================================================== -->
+<h2 id="comparison">9. Rebuild comparison (2026-12-30)</h2>
+<p>The warehouse tables were dropped and rebuilt from the landing zone with the new incremental code. Then ML4 and AUCC-R1 ran with unchanged rules, and the result was compared with a snapshot taken just before (ML run 2026-12-20).</p>
+<div class="kpis">
+  <div class="kpi"><b>0.9857</b><span>ML4 adjusted Rand index</span></div>
+  <div class="kpi"><b>309/312</b><span>units in the same ML4 profile</span></div>
+  <div class="kpi"><b>1.0</b><span>AUCC-R1 adjusted Rand index</span></div>
+  <div class="kpi"><b>20/20</b><span>same top-20 priority units</span></div>
+</div>
+<h3>ML4 (ML4-R4, k=6)</h3>
+<p>The clusters are the same groups, but their numbers were reshuffled (k-means numbers clusters arbitrarily). Matched by profile name:</p>
+<table><tr><th>Profile</th><th class=n>Baseline (id · units)</th><th class=n>Rebuild (id · units)</th></tr>
+<tr><td>เขตชนบท</td><td class=n>C1 · 52</td><td class=n>C6 · 53</td></tr>
+<tr><td>ประชากรถดถอย สังคมสูงวัย สัดส่วนเด็กต่ำ เขตเมืองหนาแน่น และนอกเขตอุตสาหกรรม</td><td class=n>C2 · 54</td><td class=n>C4 · 54</td></tr>
+<tr><td>สังคมวัยหนุ่มสาว ประชากรขยายตัว สัดส่วนเด็กสูง และเขตอุตสาหกรรม</td><td class=n>C3 · 47</td><td class=n>C3 · 47</td></tr>
+<tr><td>เขตเมืองหนาแน่น เขตอุตสาหกรรม และสัดส่วนเด็กต่ำ</td><td class=n>C4 · 106</td><td class=n>C2 · 106</td></tr>
+<tr><td>นอกเขตอุตสาหกรรม เขตชนบท และสังคมสูงวัย</td><td class=n>C5 · 27</td><td class=n>C5 · 25</td></tr>
+<tr><td>สัดส่วนเด็กสูง เขตชนบท นอกเขตอุตสาหกรรม สังคมวัยหนุ่มสาว และประชากรขยายตัว</td><td class=n>C6 · 26</td><td class=n>C1 · 27</td></tr>
+</table>
+<p>Mean stability 0.8487 → 0.8482; unstable units 38 → 40.</p>
+<h3>AUCC-R1</h3>
+<p>Cluster sizes and numbering unchanged (C1 78, C2 55, C3 39, C4 29, C5 83, C6 28). Top 10: 10/10 identical, top 20: 20/20; top 5 still 110204, 110602, 110308, 110301, 110302. In-service units 159 → 159; unstable 32 → 33 (one unit moved to "ตรวจสอบก่อน").</p>
+<h3>Community labels (units with the same label)</h3>
+<p>CL-D1 312/312 · CL-D2 312/312 · CL-D3 312/312 · CL-G1 312/312 · CL-G2 312/312 · CL-G3 312/312</p>
+<h3>Row counts that changed</h3>
+<table><tr><th>Table</th><th class=n>Baseline</th><th class=n>Rebuild</th><th>Why</th></tr>
+<tr><td>bronze.<code>api_dds_disease_ranking</code></td><td class=n>1,540</td><td class=n>3,080</td><td>DDS switched to reporting year 2026; 77 new province PDFs landed 2026-12-30</td></tr>
+<tr><td>bronze.<code>api_hdc_observations</code></td><td class=n>168,480</td><td class=n>168,262</td><td>Bronze now holds only the latest version of each file</td></tr>
+<tr><td>bronze.<code>doe_migrant_worker_monthly</code></td><td class=n>16,746</td><td class=n>22,140</td><td>Older-layout DOE reports now parse (2567-09 … 2568-11)</td></tr>
+<tr><td>bronze.<code>load_log</code></td><td class=n>–</td><td class=n>1,524</td><td>New table</td></tr>
+<tr><td>gold.<code>agg_industrial_concentration_by_unit_division</code></td><td class=n>2,612</td><td class=n>2,622</td><td>From the October 2026 snapshot (fallback)</td></tr>
+<tr><td>gold.<code>agg_migrant_by_zone_month</code></td><td class=n>60</td><td class=n>240</td><td>Same</td></tr>
+<tr><td>gold.<code>dim_disease</code></td><td class=n>44</td><td class=n>45</td><td>One new disease name in the 2026 reports</td></tr>
+<tr><td>gold.<code>dim_geography</code></td><td class=n>451</td><td class=n>301</td><td>150 district/sub-district keys came only from DIW addresses</td></tr>
+<tr><td>gold.<code>dim_industry</code></td><td class=n>2,015</td><td class=n>0</td><td>Built from DIW rows; empty while DIW is down</td></tr>
+<tr><td>gold.<code>fact_disease_ranking</code></td><td class=n>1,624</td><td class=n>3,144</td><td>Same</td></tr>
+<tr><td>gold.<code>fact_factory</code></td><td class=n>13,683</td><td class=n>0</td><td>Same</td></tr>
+<tr><td>gold.<code>fact_hdc_observation</code></td><td class=n>8,995</td><td class=n>8,967</td><td>Same cause; plus 2 HDC files published during the test</td></tr>
+<tr><td>gold.<code>fact_hdc_weekly_observation</code></td><td class=n>73,185</td><td class=n>65,124</td><td>8,061 stale duplicates gone (same cause)</td></tr>
+<tr><td>gold.<code>fact_migrant_worker_permit</code></td><td class=n>1,104</td><td class=n>3,408</td><td>Same</td></tr>
+<tr><td>gold.<code>ml_area_community_type</code></td><td class=n>3,744</td><td class=n>1,872</td><td>Same</td></tr>
+<tr><td>gold.<code>ml_area_profile_cluster</code></td><td class=n>624</td><td class=n>312</td><td>Baseline held 2 run dates; the rebuild has today&#x27;s only</td></tr>
+<tr><td>gold.<code>pipeline_metadata</code></td><td class=n>6</td><td class=n>26</td><td>Now also stores one signature per incremental step</td></tr>
+<tr><td>silver.<code>api_dds_disease_ranking</code></td><td class=n>1,575</td><td class=n>3,080</td><td>Same</td></tr>
+<tr><td>silver.<code>api_diw_factory</code></td><td class=n>13,683</td><td class=n>0</td><td>DIW download returns HTTP 500 (see Known issues)</td></tr>
+<tr><td>silver.<code>api_hdc_observations</code></td><td class=n>188,993</td><td class=n>168,262</td><td>Old warehouse kept stale versions of updated records; now pruned</td></tr>
+<tr><td>silver.<code>doe_migrant_worker_permit_monthly</code></td><td class=n>1,104</td><td class=n>3,408</td><td>Same: 20 report months instead of 6</td></tr>
+</table>
+<h3><code>agg_area_profile</code> columns that changed</h3>
+<table><tr><th>Column</th><th class=n>Units changed</th><th>Why</th></tr>
+<tr><td><code>nearest_duration_s</code></td><td class=n>5</td><td>OSRM travel times re-routed (seconds)</td></tr>
+<tr><td><code>nearest_distance_m</code></td><td class=n>3</td><td>Same</td></tr>
+<tr><td><code>factories_registered</code></td><td class=n>3</td><td>October snapshot vs November live DIW</td></tr>
+<tr><td><code>workers_registered</code></td><td class=n>3</td><td>Same</td></tr>
+<tr><td><code>top_division_code</code></td><td class=n>3</td><td>Same</td></tr>
+<tr><td><code>top_division_name_en</code></td><td class=n>3</td><td>Same</td></tr>
+<tr><td><code>industrial_concentration</code></td><td class=n>1</td><td>Same (179 concentrated units vs 178)</td></tr>
+<tr><td><code>ml_cluster_id</code></td><td class=n>239</td><td>Cluster numbers reshuffled; groups themselves unchanged (see ML)</td></tr>
+<tr><td><code>ml_profile_name</code></td><td class=n>3</td><td>The 3 units that changed cluster</td></tr>
+<tr><td><code>ml_stability</code></td><td class=n>225</td><td>Bootstrap re-run (mean change 0.015)</td></tr>
+<tr><td><code>ml_unstable</code></td><td class=n>2</td><td>2 units crossed the unstable threshold</td></tr>
+<tr><td><code>ml_run_date</code></td><td class=n>312</td><td>New ML run</td></tr>
+<tr><td><code>disease_burden_rate_per_100k</code></td><td class=n>312</td><td>New DDS 2026 data (all provinces) and Bangkok&#x27;s 2026 PDF</td></tr>
+<tr><td><code>disease_burden_year</code></td><td class=n>143</td><td>Samut Prakan + Chachoengsao moved 2025 → 2026</td></tr>
+</table>
+<h3>Bugs the rebuild exposed, all fixed</h3>
+<ul>
+  <li><b>Gating table missing on a cold start.</b> <code>gold.pipeline_metadata</code> was created only with the rest of Gold, after Silver had already tried to read it.</li>
+  <li><b>Province-level migrant zones depended on DIW.</b> Samut Prakan and Chachoengsao took their district lists from <code>dim_geography</code>, which only knew those districts through DIW factory addresses. With DIW down, all 17 zone links vanished and kmch-ml's CL-D3 label fell to <code>no_data</code> for 143 units. They now come from the official boundary data.</li>
+  <li><b>Snapshot flags used an older rule.</b> The October snapshot's concentration flags came from a stricter rule (114 units). They are now recomputed with the warehouse rule (179 units, against 178 at baseline).</li>
+  <li><b>Stale Silver rows.</b> The row-hash Silver tables never removed superseded rows, inflating weekly HDC facts by 8,061 duplicates.</li>
+</ul>
+
+<!-- ===================================================================== -->
+<h2 id="issues">10. Known issues and follow-ups</h2>
+<ul>
+  <li><b>DIW factory download is down.</b> <code>results3.asp</code> returns HTTP 500 for every district, while the district list on the same site still works. Our request is the same one the site's own "download all factories in this district" link sends.
+    <ul>
+      <li>No DIW files survive in the landing zone: they were lost in an earlier landing-zone wipe, before the http→https fix allowed re-landing.</li>
+      <li>Until DIW recovers, <code>fact_factory</code>, <code>dim_industry</code> and DIW-derived <code>dim_geography</code> keys stay empty, and industrial concentration comes from the October 2026 snapshot.</li>
+      <li>The next successful DIW run switches back automatically.</li>
+    </ul>
+  </li>
+  <li><b>ML4 cluster numbers aren't stable between runs.</b> The groups are stable (ARI 0.986), but C1…C6 can be renumbered. Dashboards are safe because they resolve clusters live. People should refer to clusters by profile name.</li>
+  <li><b>OSRM</b> uses the public demo server, which has no uptime guarantee. A self-hosted OSRM is the fix if it becomes unreliable.</li>
+  <li><b>DOE Bangkok zones don't add up to the Bangkok total</b> in either the old or new report layouts. Some permits are handled centrally (e.g. investment promotion). This is how the source is structured, not a parsing error.</li>
+  <li><b>DOPA 2019 for Samut Prakan</b> is a province total only at the source, so 50 units rely on the 2560–2564 supplement file for that year.</li>
+  <li><b>DOPA age files</b> lack two sub-districts in some years (Bang Bon, Ban Pho). Those rows are skipped with a warning.</li>
+</ul>
+
+</main>
+</div>
+</body>
+</html>
