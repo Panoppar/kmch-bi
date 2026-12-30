@@ -357,7 +357,10 @@ def _recover_reset_token_from_logs(user_id: int) -> str | None:
     try:
         result = subprocess.run(
             ["docker", "compose", "logs", "metabase"],
-            cwd=compose_dir, capture_output=True, text=True, timeout=30,
+            cwd=compose_dir, capture_output=True, timeout=30,
+            # kmch-bi: the log holds Thai text; text=True alone decodes with the
+            # Windows code page, fails, and leaves stdout as None.
+            encoding="utf-8", errors="replace",
         )
     except (OSError, subprocess.SubprocessError):
         return None
