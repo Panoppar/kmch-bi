@@ -8,11 +8,14 @@ merged from two projects:
 | public | [clinical-dwh](https://github.com/Panoppar/clinical-dwh) @ 4fedc6c | Thai government data for KMCH catchment planning; feeds kmch-ml |
 | hospital | [csvdyn](https://github.com/Panoppar/csvdyn) @ e96113f | de-identified hospital reports (csvdyn desktop app output) |
 
+Hospital files reach the landing zone through the staff upload page,
+[kmch-admin](https://github.com/Panoppar/kmch-admin), a separate app.
+
 Both old repositories are left as they were. csvdyn is pinned here as a git
 submodule (`vendor/csvdyn`) for its rules, hash checks and reference seeds.
 
 Documentation: **[docs/kmch-bi.html](docs/kmch-bi.html)** (merge design,
-hospital domain, runbook, cutover). The public domain's own reference is kept
+hospital domain, runbook, cutover, verification, local demo ports). The public domain's own reference is kept
 in [docs/clinical-dwh.html](docs/clinical-dwh.html). Open items: [TODO.md](TODO.md).
 
 Quick start:
@@ -26,3 +29,7 @@ docker compose up -d warehouse-db landing-zone metabase
 docker compose build elt-runner
 docker compose run --rm elt-runner   # both domains
 ```
+
+Status (2026-12-31): running on the KMCH machine on clinical-dwh's copied
+data, with csvdyn's mock data in the hospital domain for demos (remove it
+before real use, see TODO.md). 225 card runs, 0 errors.

@@ -59,7 +59,7 @@
 <main>
 
 <h1>kmch-bi</h1>
-<p class="sub">One warehouse for KMCH: public catchment data (from clinical-dwh) and de-identified hospital reports (from csvdyn). Written 2026-12-30.</p>
+<p class="sub">One warehouse for KMCH: public catchment data (from clinical-dwh) and de-identified hospital reports (from csvdyn). Written 2026-12-30, updated 2026-12-31 after the cutover on the KMCH machine.</p>
 
 <h2 id="overview">1. Overview</h2>
 <p>clinical-dwh and csvdyn's <code>data_platform</code> were two copies of the same design: MySQL with <code>bronze</code> / <code>silver</code> / <code>gold</code> schemas, a SeaweedFS landing zone, a Python pipeline, and Metabase reading <code>gold</code> through a read-only account, with <code>dim_ / bridge_ / fact_ / agg_</code> tables. kmch-bi runs one of each and treats the two sources as two <em>domains</em> of the same warehouse.</p>
@@ -68,13 +68,13 @@
   <div>Bronze</div><i>→</i><div>Silver</div><i>→</i><div>Gold</div><i>→</i><div>Metabase · kmch-ml</div>
 </div>
 <div class="flow">
-  <div>csvdyn desktop app<br>(staff PC, offline)</div><i>→</i><div>Landing zone<br><code>hospital/incoming/&lt;rule&gt;/…</code></div><i>→</i>
+  <div>csvdyn desktop app<br>(staff PC, offline)</div><i>→</i><div>Upload page<br><a href="https://github.com/Panoppar/kmch-admin">kmch-admin</a></div><i>→</i><div>Landing zone<br><code>hospital/incoming/&lt;rule&gt;/…</code></div><i>→</i>
   <div>Bronze</div><i>→</i><div>Silver</div><i>→</i><div>Gold</div><i>→</i><div>Metabase</div>
 </div>
 <ul>
   <li>Both domains are incremental: Bronze loads only files not in <code>bronze.load_log</code>; every Silver/Gold step is gated on its inputs and writes only the difference (section 4).</li>
   <li>The stack is clinical-dwh's: same services, limits and sizing (2 vCPU / 4 GB host), same container names, network name and DB accounts, so kmch-ml keeps working against it (section 9). Its full reference stays in <a href="clinical-dwh.html">clinical-dwh.html</a>.</li>
-  <li>The csvdyn upload page was <b>not</b> moved over (<a href="../TODO.md">TODO.md</a>). Until it is rebuilt, files are put into the landing zone with <code>land_hospital_file.py</code>.</li>
+  <li>The csvdyn upload page was <b>not</b> moved over. It was rebuilt as a separate app, <a href="https://github.com/Panoppar/kmch-admin">kmch-admin</a>: staff sign in, drop csvdyn's output, each file pair goes into the card of its report, and an upload only lands it in <code>hospital/incoming/</code> for the next or a manual pipeline run. <code>land_hospital_file.py</code> stays for bulk loads and the cutover; both write the same keys, so a file landed by one is "already landed" for the other.</li>
   <li>The old repositories were not changed. csvdyn is a git submodule at <code>vendor/csvdyn</code>, pinned to e96113f.</li>
 </ul>
 
@@ -84,7 +84,7 @@
 <tr><td><code>docker-compose.yml</code>, <code>.env.example</code></td><td>clinical-dwh</td><td>Project name <code>kmch-bi</code>; csvdyn mounted into elt-runner; network name pinned to <code>clinical-dwh_cdw-net</code>. Stop the old clinical-dwh stack first: the names clash.</td></tr>
 <tr><td><code>pipeline/*.py</code> (public)</td><td>clinical-dwh</td><td>Unchanged. <code>run_pipeline.py</code> gained <code>--domain all|public|hospital</code>.</td></tr>
 <tr><td><code>pipeline/hospital_pipeline.py</code></td><td>new</td><td>Hospital domain, on clinical-dwh's <code>incremental.py</code>.</td></tr>
-<tr><td><code>pipeline/land_hospital_file.py</code></td><td>new</td><td>Puts csvdyn output into the landing zone (stand-in for the upload page).</td></tr>
+<tr><td><code>pipeline/land_hospital_file.py</code></td><td>new</td><td>Puts csvdyn output into the landing zone from the command line (bulk loads, cutover). Staff use kmch-admin.</td></tr>
 <tr><td><code>pipeline/export_csvdyn_uploads.py</code></td><td>new</td><td>Cutover: copies the files csvdyn's upload page stored.</td></tr>
 <tr><td><code>sql/{bronze,silver,gold}/</code></td><td>clinical-dwh</td><td>Unchanged, except the kmch-ml table grants moved to <code>sql/gold/20_grant_ml_writeback.sql</code> (section 9).</td></tr>
 <tr><td><code>sql/hospital/{silver,gold}/</code></td><td>csvdyn</td><td>csvdyn's SQL split into DDL (<code>IF NOT EXISTS</code>) and a builder below <code>-- @build</code>. <code>gold.dim_date</code> → <code>gold.dim_day</code>.</td></tr>
@@ -161,7 +161,8 @@ docker compose build elt-runner            # after any code change</code></pre>
 <pre><code>docker compose run --rm elt-runner                                          # both domains (hospital first)
 docker compose run --rm elt-runner python run_pipeline.py --domain hospital  # seconds; schedule e.g. every 15 min
 docker compose run --rm elt-runner python run_pipeline.py --domain public    # daily; ~20 min, mostly asking sites for news</code></pre>
-<h3>Load hospital files (until the upload page exists)</h3>
+<h3>Load hospital files</h3>
+<p>Staff: the upload page, <a href="https://github.com/Panoppar/kmch-admin">kmch-admin</a> (http://localhost:8091 on the KMCH machine). It checks each pair as the pipeline does and lands it; nothing is loaded until the next hospital run. From the command line, for bulk loads:</p>
 <pre><code>docker compose run --rm -v "C:\path\to\csvdyn\output:/in:ro" --entrypoint sh elt-runner -c "python land_hospital_file.py /in/*.processed.csv"
 # revenue reports without the month in the original file name:
 docker compose run --rm -v "C:\path:/in:ro" --entrypoint python elt-runner land_hospital_file.py --month 2026-11 /in/x.processed.csv
@@ -179,9 +180,24 @@ set MB_EMAIL=...   &amp; set MB_PASSWORD=...
 python metabase\hospital\setup_metabase.py      # hospital dashboards (on a new Metabase it also does first-run setup)
 python metabase\build_public_dashboards.py      # only on a Metabase without the 22 public dashboards
 python metabase\verify_cards.py                 # every card, as its dashboard runs it</code></pre>
+<p><code>setup_metabase.py</code> creates the view-only account <code>staff@kmch-bi.local</code>; set or change its password under Admin → People.</p>
+<h3>Everything on one machine (local demo)</h3>
+<p>What runs on the KMCH machine since 2026-12-31, all bound to 127.0.0.1:</p>
+<table>
+<tr><th>Port</th><th>Service</th><th>From</th></tr>
+<tr><td>3000</td><td>Metabase (22 public + 4 hospital dashboards)</td><td>kmch-bi</td></tr>
+<tr><td>3308</td><td>Warehouse MySQL</td><td>kmch-bi</td></tr>
+<tr><td>8333 / 8888</td><td>Landing zone S3 / file browser</td><td>kmch-bi</td></tr>
+<tr><td>8091</td><td>Upload page</td><td>kmch-admin (<code>docker compose up -d</code> in <code>..\kmch-admin</code>)</td></tr>
+<tr><td>8081</td><td>Patient screening app and satisfaction survey (<code>/satisfaction</code>)</td><td rowspan="3">kmch-screening-backend's local test stack (<code>docker compose up -d --build</code> in <code>..\kmch-screening-backend</code>, with -db, -engine and -frontend as sibling folders). LINE login is bypassed: test only.</td></tr>
+<tr><td>8090</td><td>Screening API</td></tr>
+<tr><td>3306</td><td>Screening MySQL</td></tr>
+</table>
+<p>Logins are not written here. Screening data (screenings, survey answers) is not loaded into the warehouse yet.</p>
 
 <h2 id="cutover">7. Cutover from the old stacks</h2>
 <p>Nothing below changes or deletes anything belonging to clinical-dwh or csvdyn; their volumes stay as a fallback.</p>
+<div class="note"><b>Status, 2026-12-31.</b> Steps 1–4, 6 and 7 are done on the KMCH machine: clinical-dwh's volumes were copied (the landing zone checked file by file), its containers and network were removed and its volumes kept. Step 5 is <b>not</b> done: the hospital domain holds csvdyn's <b>mock data</b> for demos instead (section 8). Remove it before loading real files (<a href="../TODO.md">TODO.md</a>).</div>
 <ol>
   <li><b>Config.</b> Copy <code>clinical-dwh\.env</code> and <code>clinical-dwh\seaweedfs_s3_config.json</code> into kmch-bi and add <code>ENVIRONMENT=production</code>. Copy <code>clinical-dwh\external-inputs\dds_health_region\</code> too (gitignored).</li>
   <li><b>Stop clinical-dwh</b> (not <code>down -v</code>): <code>cd ..\clinical-dwh; docker compose stop</code>.</li>
@@ -200,7 +216,22 @@ docker compose run --rm elt-runner python run_pipeline.py --domain hospital</cod
   <li><b>ML.</b> Run kmch-ml as usual and check it writes its three tables (section 9).</li>
 </ol>
 
-<h2 id="verification">8. Verification (2026-12-30, cloud test machine)</h2>
+<h2 id="verification">8. Verification</h2>
+<h3>On the KMCH machine (2026-12-30/31, real data)</h3>
+<div class="kpis">
+  <div class="kpi"><b>225 / 0</b><span>card runs / errors</span></div>
+  <div class="kpi"><b>220</b><span>cards with data; the 5 empty are DIW factory cards</span></div>
+  <div class="kpi"><b>39</b><span>mock hospital files loaded (one through kmch-admin)</span></div>
+  <div class="kpi"><b>k=6 / k=6</b><span>kmch-ml ML4 / AUCC-R1, unchanged code</span></div>
+</div>
+<ul>
+  <li><b>Public.</b> The first run on clinical-dwh's copied data took about 30 minutes, mostly asking the sites for news; everything was unchanged and skipped. DIW (HTTP 500) and the OSRM demo server failed and were skipped as in clinical-dwh.</li>
+  <li><b>kmch-ml</b> ran unchanged and finished. Its rows for that day already existed from clinical-dwh, so they were ignored as designed; by profile name, the AUCC groups matched the stored ones exactly (83 / 78 / 55 / 39 / 29 / 28).</li>
+  <li><b>Hospital (mock).</b> csvdyn's 39 mock files were de-identified with the machine's own keys. The first run loaded 38 (0 rejected). The 39th (waiting times, 12,983 rows) was uploaded through kmch-admin; the next run loaded only that file and skipped the 42 steps whose inputs had not changed.</li>
+  <li><b>kmch-admin against the real landing zone.</b> An upload of a pair already landed by <code>land_hospital_file.py</code> got the same key and was reported as already landed; a CSV that did not match its manifest and a request without a sign-in were refused.</li>
+  <li><b>Fixed on Windows:</b> <code>setup_metabase.py</code> stopped at the staff-password step because Python decoded Metabase's Thai log with the Windows code page; it now reads it as UTF-8.</li>
+</ul>
+<h3>On the cloud test machine (2026-12-30)</h3>
 <div class="kpis">
   <div class="kpi"><b>46 / 46</b><span>hospital silver+gold tables identical to csvdyn's own pipeline</span></div>
   <div class="kpi"><b>99 / 99</b><span>hospital card runs OK, with data</span></div>
@@ -212,17 +243,18 @@ docker compose run --rm elt-runner python run_pipeline.py --domain hospital</cod
   <li><b>Incremental.</b> An immediate rerun skipped every step. An overlapping OPD re-export (3,000 old rows, 5 with a changed payor, 3 new visits) gave silver +3 inserted, ~5 updated, no duplicates. A corrected re-upload of the same top-diagnosis file replaced the older version (~1 updated). A file with an un-hashed HN and a file whose CSV did not match its manifest were both rejected with the reason, and not retried. Exporting csvdyn's bucket and re-landing skipped a duplicate and kept a revenue report's month.</li>
   <li><b>Metabase.</b> Both sets of dashboards built into one Metabase, hospital first (the order that exposes the id clashes): 4 hospital and 22 public dashboards. Every card was run through its dashboard with the filters' defaults: 251 runs, 0 errors.</li>
 </ul>
-<div class="note"><b>What this test could not cover.</b> The DOE, DOPA, HDC, NSO and BMA sites refuse connections from the cloud test machine, so the public domain ran with only DDS, OSRM, the boundary data and the file-based inputs, and kmch-ml did not finish. 59 public cards came back empty for that reason (ML outputs, migrant workers, income, community, factories, HDC). They ran without error, so their SQL and wiring work against the real schema, but their numbers were not checked. Do that on the real machine after the cutover with <code>metabase\verify_cards.py</code>, whose empty list there should shrink to the DIW factory cards. The test image also used a stand-in for the <code>mysql</code> client, because the build machine could not reach the Debian mirror; the real Dockerfile is unchanged.</div>
+<div class="note"><b>What this test could not cover.</b> The DOE, DOPA, HDC, NSO and BMA sites refuse connections from the cloud test machine, so the public domain ran with only DDS, OSRM, the boundary data and the file-based inputs, and kmch-ml did not finish. 59 public cards came back empty for that reason (ML outputs, migrant workers, income, community, factories, HDC). They ran without error, so their SQL and wiring work against the real schema, but their numbers were not checked. This was then done on the KMCH machine (above): only the DIW factory cards stayed empty. The test image also used a stand-in for the <code>mysql</code> client, because the build machine could not reach the Debian mirror; the real Dockerfile is unchanged.</div>
 
 <h2 id="issues">9. Known issues</h2>
 <ul>
-  <li><b>kmch-ml, checked at aad0ece without changes:</b> its compose file joins <code>clinical-dwh_cdw-net</code> and logs in as <code>kmch_ml_rw</code>, both kept here, and it read all its gold inputs from kmch-bi (dim_area 312, adjacency 890, LQ 2,622 rows …) and built the community labels. On the test machine it then stopped in AUCC-R1 (<code>np.log</code> on an empty density column) because live DOPA population could not be downloaded there (<code>pop_ref: 0 rows</code>), so it wrote nothing. Run it after the first real public run, where DOPA is reachable.</li>
+  <li><b>kmch-ml, checked at aad0ece without changes:</b> its compose file joins <code>clinical-dwh_cdw-net</code> and logs in as <code>kmch_ml_rw</code>, both kept here, and it read all its gold inputs from kmch-bi (dim_area 312, adjacency 890, LQ 2,622 rows …) and built the community labels. On the KMCH machine it ran to the end (section 8). On the cloud test machine, where DOPA could not be downloaded (<code>pop_ref: 0 rows</code>), it stopped in AUCC-R1 (<code>np.log</code> on an empty density column) and wrote nothing: run it only after a public run that loaded DOPA.</li>
   <li><b>Database passwords come from <code>.env</code>.</b> clinical-dwh wrote the five service-account passwords into <code>sql/00_init_schemas_and_grants.sql</code>; this repository is public, so the file now has <code>'@DWH_…_PASSWORD@'</code> placeholders that <code>sql/00_init_schemas_and_grants.sh</code> fills from <code>.env</code> on the first boot of an empty volume (a missing one stops the boot). Existing databases keep their passwords: to change one, run <code>ALTER USER</code> and update <code>.env</code>. If your live clinical-dwh still uses the old <code>ChangeMe_…</code> values, change them, because those were in clinical-dwh's repository.</li>
   <li><b>Fixed: clinical-dwh could not start on a brand-new database volume.</b> Its init script granted INSERT on the three ML tables before they existed (<code>ERROR 1146</code>), which aborted the script. The grants now run in the pipeline after the tables are created (<code>sql/gold/20_grant_ml_writeback.sql</code>). Existing volumes were never affected.</li>
   <li>A cold public run stops at Silver if DOE returns nothing, and every Gold step after it is skipped (clinical-dwh behaviour, unchanged).</li>
   <li>DIW is down (HTTP 500): industrial figures come from the October 2026 snapshot; factory cards are empty until it recovers.</li>
   <li>ML4 cluster numbers change between runs: refer to clusters by profile name.</li>
-  <li>Open items carried from csvdyn (HTTPS, backups, ward bed list, gender in the OPD export) and the upload page: <a href="../TODO.md">TODO.md</a>.</li>
+  <li>The hospital domain holds demo mock data on the KMCH machine; remove it before real use.</li>
+  <li>Open items carried from csvdyn (HTTPS, backups, ward bed list, gender in the OPD export) and for kmch-admin: <a href="../TODO.md">TODO.md</a>.</li>
 </ul>
 </main>
 </div>
