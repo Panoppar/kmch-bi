@@ -41,8 +41,11 @@ Screening data (screenings, survey answers) is not loaded into the warehouse yet
 
 ## Running everything on one machine
 
-Check out all eight as sibling folders (the frontend in a folder named
-`kmch-screening-frontend`, which the backend's compose file expects), then:
+Check out the repos as sibling folders (the frontend in a folder named
+`kmch-screening-frontend`, which the backend's compose file expects). The
+scoring engine doesn't need to be checked out: the backend and frontend
+install the same tagged version from GitHub (`#v0.1.0`; see the engine's
+README, "Versioning"). Then:
 
 | Order | Where | Command |
 |---|---|---|
