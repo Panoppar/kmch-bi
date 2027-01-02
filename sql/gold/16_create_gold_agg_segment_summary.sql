@@ -2,7 +2,7 @@
 -- GOLD LAYER — agg_segment_summary
 --
 -- One row per ML cluster (gold.ml_area_profile_cluster.cluster_id, latest
--- run_date -- k=6 as of ML4-R4, so ~6 rows), rolling up agg_area_profile
+-- run_date -- k is chosen each run by kmch-ml's AUCC-R1, usually 6 rows), rolling up agg_area_profile
 -- (sql/gold/15, must run before this file) by cluster. Answers the
 -- executive question "what does Cluster 3 actually look like, in aggregate,
 -- vs Cluster 1" without needing to eyeball 312 individual units.

@@ -45,7 +45,7 @@ Screening data (screenings, survey answers) is not loaded into the warehouse yet
 | [csvdyn](https://github.com/Panoppar/csvdyn) | Desktop app: de-identifies hospital CSV exports on the staff PC, offline | README, SECURITY.md |
 | [kmch-admin](https://github.com/Panoppar/kmch-admin) | Staff upload page: checks csvdyn output and lands it in the warehouse | README |
 | [kmch-bi](https://github.com/Panoppar/kmch-bi) | Data warehouse: landing zone, incremental pipeline (public + hospital), Metabase | [docs/kmch-bi.html](kmch-bi.html), TODO.md |
-| [ML](https://github.com/Panoppar/ML) | Area clustering (ML4-R4) and priority (AUCC-R1) on the warehouse; writes 3 tables back | README, DEPLOY.md |
+| [ML](https://github.com/Panoppar/ML) | Area clustering and priority (both AUCC-R1) on the warehouse; writes 3 tables back | README, DEPLOY.md |
 
 ## Running everything on one machine
 

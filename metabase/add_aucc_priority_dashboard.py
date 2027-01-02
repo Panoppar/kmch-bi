@@ -1,5 +1,5 @@
 """Dashboard 23: AUCC-R1 Priority Worklist -- surfaces gold.ml4_area_priority,
-the output of kmch-ml's new AUCC-R1 clustering + priority-score path
+the output of kmch-ml's AUCC-R1 clustering + priority-score path
 (src/clustering_aucc.py + src/priority_aucc.py), validated and first
 written back 2026-12-20. Adapted from the external patch's own
 metabase_r3.sql (4 reference questions), rewritten against this
@@ -7,10 +7,11 @@ warehouse's real column/table names and gold schema (no `gold.` prefix
 needed -- the Metabase database connection already points at `gold`
 directly, same as every other dashboard script here).
 
-Added ALONGSIDE the existing need_score cards (dashboards 3/14/15/17), not
-replacing them -- AUCC-R1 is a second, parallel, still-experimental
-methodology (see src/config.py's ML4_RULE comment and
-kmch-ml's docs/02_ml4_k_selection.th.html for why it can't reuse the "ML4-R3" tag).
+Since 2027-01-02 AUCC-R1 is kmch-ml's only clustering (it replaced ML4-R4,
+k fixed at 6), so gold.ml_area_profile_cluster and this dashboard come from
+the same run. The older need_score cards (dashboards 3/14/15/17) are still
+there and are not derived from AUCC-R1 (see kmch-ml's src/config.py ML4_RULE
+comment for why the tag is AUCC-R1 and not "ML4-R3").
 Every query filters to the latest run_date live (never hardcoded), same
 pattern as vw_ml_area_community_type_wide.
 
@@ -74,13 +75,12 @@ def main():
 
     dash_id = _create_dashboard(
         session_id,
-        name="AUCC-R1: รายชื่อพื้นที่ลำดับความสำคัญ (Priority Worklist, ทดลอง)",
+        name="AUCC-R1: รายชื่อพื้นที่ลำดับความสำคัญ (Priority Worklist)",
         description=(
-            "ผลลัพธ์จาก AUCC-R1 (kmch-ml/src/clustering_aucc.py + priority_aucc.py) -- วิธีการจัดกลุ่มแบบคู่ขนานกับ ML4 "
-            "ที่ใช้ production อยู่ (ไม่ได้แทนที่) เลือก k ด้วย gap statistic (Tibshirani 2001) แทนการกำหนด k ตายตัว "
+            "ผลลัพธ์จาก AUCC-R1 (kmch-ml/src/clustering_aucc.py + priority_aucc.py) ซึ่งเป็นวิธีจัดกลุ่มพื้นที่หลักของระบบ "
+            "ตั้งแต่ 2 ม.ค. 2027 (แทน ML4-R4 ที่กำหนด k=6 ตายตัว) เลือก k ด้วย gap statistic (Tibshirani 2001) "
             "และให้คะแนนลำดับความสำคัญ (priority_score) ด้วยสูตร Gaussian distance-decay ที่มีที่มาชัดเจน "
-            "(ต่างจาก need_score เดิมที่ใช้ในแดชบอร์ด 3/14/15/17 ซึ่งไม่มีสูตรอ้างอิง) "
-            "ยังเป็นสถานะทดลอง (parallel_AUCC_R1) -- ไม่ใช้แทน need_score จนกว่าจะเปรียบเทียบผลลัพธ์ทั้งสองแบบแล้ว"
+            "(ต่างจาก need_score เดิมในแดชบอร์ด 3/14/15/17 ซึ่งไม่มีสูตรอ้างอิง)"
         ),
     )
     print(f"[dashboard] created id={dash_id}")
