@@ -19,6 +19,9 @@ csvdyn is a git submodule (`vendor/csvdyn`) for its rules, hash checks and
 mock data; it now holds only the desktop app. The reference tables that came
 from its old web platform are in `sql/hospital/seeds/`.
 
+Running the stack (dev and production, HTTPS, schedule, backups): **[docs/runbook.html](docs/runbook.html)**,
+the runbook for all the repos, including VM_Hardening (front door and monitoring).
+
 Documentation: **[docs/kmch-bi.html](docs/kmch-bi.html)** (merge design,
 hospital domain, runbook, cutover, verification, local demo ports). The public domain's own reference is kept
 in [docs/clinical-dwh.html](docs/clinical-dwh.html). Open items: [TODO.md](TODO.md).

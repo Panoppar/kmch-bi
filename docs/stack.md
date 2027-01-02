@@ -3,6 +3,14 @@
 Eight repositories make up the KMCH Digital Healthcare Platform's screening
 app and data warehouse. All use `main` as their default branch.
 
+How to run all of it, in development and in production (HTTPS with Caddy and
+Let's Encrypt, monitoring, schedule, backups): the [runbook](runbook.html).
+
+The front door and monitoring come from **VM_Hardening** (local repo, not on
+GitHub yet): `reverse-proxy-waf/` is Caddy + Coraza WAF with one subdomain per
+app (screening app, API, Metabase, kmch-admin, Grafana), and `observability/` is
+Prometheus, Loki/Alloy and Grafana. It also holds the VM hardening scripts.
+
 ## How they fit together
 
 ```

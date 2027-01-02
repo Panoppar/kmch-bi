@@ -23,8 +23,9 @@ username/password, one card per report, lands files only). It has its own
 landing-zone login, `kmch_admin` (list the bucket, write only under
 `hospital/incoming/`, no read; done 2027-01-02). Still open there:
 
-- HTTPS in front of it before anyone uses it from another PC (it is bound to
-  127.0.0.1:8091), with `COOKIE_SECURE=true`.
+- HTTPS: Caddy + Coraza WAF + Let's Encrypt in VM_Hardening's
+  `reverse-proxy-waf` (runbook, section 10); tested in dev mode, not yet live:
+  needs the server, the domains and DNS.
 - Hospital SSO/AD instead of local accounts, if wanted later.
 - Run the hospital pipeline on a schedule (e.g. every 15 min) so uploads show
   up without a manual run.
@@ -37,10 +38,21 @@ loaded into the warehouse. It runs on the same machine for demos
 
 ## Carried over from csvdyn
 
-- HTTPS: a reverse proxy (Caddy/nginx) with real certificates in front of
-  Metabase and kmch-admin.
-- Backups: mysqldump of bronze/silver/gold/metabase_app plus the landing-zone
-  volume, with a retention policy. The landing zone is the only copy of past
+- HTTPS: VM_Hardening's `reverse-proxy-waf` (Caddy + Coraza WAF + Let's
+  Encrypt), one subdomain each for the screening app, API, Metabase, kmch-admin
+  and Grafana (runbook, section 10). Tested on the dev PC in dev mode. To do:
+  choose the five subdomains, DNS records, open 80/443, start it, then the app
+  settings listed there; after a week of logs, switch the WAF from
+  DetectionOnly to On.
+- Monitoring: VM_Hardening's `observability` (Prometheus, Loki/Alloy,
+  Grafana) runs on the dev PC. To do on the server: start it first, add the
+  ufw rule for node-exporter, change the Grafana admin password.
+- VM_Hardening has no GitHub remote: put it on GitHub (private) so the server
+  can clone it and the runbook can link to it.
+- Backups: the script and restore steps are in the runbook (section 14), not
+  yet installed or tested: mysqldump of bronze/silver/gold/metabase_app and the
+  screening DB, plus the landing-zone, kmch-admin and Caddy volumes, 14 days
+  kept, copied off the server. The landing zone is the only copy of past
   DOE/DDS reports and of every hospital file.
 - Ward bed list (no source file yet).
 - Gender in the OPD export (outpatientstatistics has no gender column).

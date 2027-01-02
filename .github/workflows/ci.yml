@@ -47,5 +47,27 @@ jobs:
           for p in dev tools/load_mock_hospital_data.py pipeline/test_incremental_pipeline.py; do
             [ -e "$p" ] && { echo "::error::$p is dev-branch only"; bad=1; }
           done
-          if grep -nE "^(DWH_[A-Z_]*PASSWORD|LANDING_SECRET_KEY)=." .env.example; then echo "::error::no default passwords on main"; bad=1; fi
+          if grep -nE "^(DWH_[A-Z_]*PASSWORD|LANDING_SECRET_KEY|METABASE_ADMIN_PASSWORD)=." .env.example; then echo "::error::no default passwords on main"; bad=1; fi
           exit $bad
+  runbook-kept-current:
+    # docs/runbook.html is the operations guide for the whole stack (see CLAUDE.md).
+    # A change to how the stack runs must update it in the same push or pull request.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - env:
+          BEFORE: ${{ github.event.before }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          from="${BASE:-$BEFORE}"
+          if [ -z "$from" ] || ! git cat-file -e "$from^{commit}" 2>/dev/null; then echo "no earlier commit to compare"; exit 0; fi
+          changed=$(git diff --name-only "$from" "$HEAD")
+          ops=$(echo "$changed" | grep -E '^(docker-compose\.yml|\.env\.example|seaweedfs_s3_config\.json\.example)' || true)
+          [ -z "$ops" ] && exit 0
+          echo "$changed" | grep -qx 'docs/runbook.html' && exit 0
+          git log --format=%B "$from..$HEAD" | grep -qF '[runbook: no change]' && { echo "marked [runbook: no change]"; exit 0; }
+          echo "::error::these change how the stack runs, but docs/runbook.html wasn't updated:"; echo "$ops"
+          echo "Update the runbook, or say [runbook: no change] in the commit message."; exit 1

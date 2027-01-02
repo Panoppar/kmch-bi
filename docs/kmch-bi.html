@@ -152,6 +152,7 @@ hospital/incoming/&lt;rule&gt;/&lt;stem&gt;__&lt;YYYYMMDD&gt;_&lt;sha8&gt;.manif
 <div class="note">Gold now also holds hashed HN/VN/AN at row level (csvdyn's facts). Viewers who should only see the catchment dashboards should be kept out of the Hospital collection with Metabase's collection permissions.</div>
 
 <h2 id="runbook">6. Runbook</h2>
+<p class="note">The full runbook for the whole stack, development and production (HTTPS, schedule, backups), is <a href="runbook.html">runbook.html</a>. The commands below are the warehouse part.</p>
 <h3>Start the stack</h3>
 <pre><code>docker compose up -d warehouse-db landing-zone metabase
 docker compose build elt-runner            # after any code change</code></pre>

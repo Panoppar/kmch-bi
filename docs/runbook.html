@@ -1,0 +1,397 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KMCH stack runbook: development and production</title>
+<style>
+  :root { --fg:#1d2430; --muted:#5b6677; --line:#dde2ea; --bg:#ffffff; --soft:#f5f7fa; --accent:#1f5fa8; --warn:#9a5b00; --warnbg:#fff6e5; --ok:#1d7a46; --okbg:#eaf6ef; --dev:#5b3fa8; --devbg:#f1edfb; --prod:#1f5fa8; --prodbg:#e9f1fb; }
+  * { box-sizing: border-box; }
+  body { margin:0; font: 15px/1.6 system-ui, -apple-system, "Segoe UI", "Noto Sans Thai", sans-serif; color:var(--fg); background:var(--bg); }
+  .wrap { display:grid; grid-template-columns: 250px minmax(0, 1fr); }
+  nav { position:sticky; top:0; align-self:start; height:100vh; overflow:auto; padding:28px 20px; border-right:1px solid var(--line); font-size:14px; }
+  nav b { display:block; margin:14px 0 4px; color:var(--fg); }
+  nav a { display:block; color:var(--muted); text-decoration:none; padding:2px 0; }
+  nav a:hover { color:var(--accent); }
+  main { padding: 32px 48px 80px; max-width: 1100px; }
+  h1 { font-size: 28px; margin: 0 0 4px; }
+  h2 { font-size: 21px; margin: 44px 0 10px; padding-top: 10px; border-top:1px solid var(--line); }
+  h3 { font-size: 16px; margin: 24px 0 8px; }
+  p, li { max-width: 86ch; }
+  .sub { color:var(--muted); margin:0 0 20px; }
+  code { font: 13px/1.4 ui-monospace, SFMono-Regular, Consolas, monospace; background:var(--soft); padding:1px 5px; border-radius:4px; }
+  pre { background:#0f1722; color:#e6edf3; padding:14px 16px; border-radius:8px; overflow:auto; font: 13px/1.5 ui-monospace, Consolas, monospace; }
+  pre code { background:none; padding:0; color:inherit; }
+  table { border-collapse: collapse; width:100%; margin: 8px 0 16px; font-size: 13.5px; }
+  th, td { border-bottom:1px solid var(--line); padding:6px 8px; text-align:left; vertical-align:top; }
+  th { background:var(--soft); font-weight:600; }
+  .note { background:var(--warnbg); border-left:4px solid var(--warn); padding:10px 14px; border-radius:4px; margin:12px 0; max-width:86ch; }
+  .okbox { background:var(--okbg); border-left:4px solid var(--ok); padding:10px 14px; border-radius:4px; margin:12px 0; max-width:86ch; }
+  .tag { display:inline-block; font-size:12px; font-weight:600; padding:1px 8px; border-radius:10px; vertical-align:middle; }
+  .dev { color:var(--dev); background:var(--devbg); }
+  .prod { color:var(--prod); background:var(--prodbg); }
+  .untested { color:var(--warn); background:var(--warnbg); }
+  ol.steps > li { margin-bottom: 10px; }
+  @media (max-width: 900px) { .wrap { grid-template-columns: 1fr; } nav { position:static; height:auto; border-right:0; border-bottom:1px solid var(--line); } main { padding: 24px 20px 60px; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+<nav>
+  <b>KMCH runbook</b>
+  <a href="#stack">1. The stack</a>
+  <a href="#ports">Ports on the dev PC</a>
+  <a href="#envs">2. Dev and prod</a>
+  <b><span class="tag dev">dev</span></b>
+  <a href="#dev-start">3. Start the demo</a>
+  <a href="#dev-data">4. Demo data</a>
+  <a href="#dev-work">5. Day to day</a>
+  <a href="#dev-stop">6. Stop and reset</a>
+  <b><span class="tag prod">prod</span></b>
+  <a href="#prod-server">7. The server</a>
+  <a href="#prod-settings">8. Settings</a>
+  <a href="#prod-start">9. First start</a>
+  <a href="#https">10. HTTPS and monitoring</a>
+  <a href="#prod-first">11. First data, dashboards, accounts</a>
+  <a href="#golive">12. Go-live checklist</a>
+  <a href="#schedule">13. Schedule</a>
+  <a href="#backup">14. Backups and restore</a>
+  <a href="#deploy">15. Deploying changes</a>
+  <b>Both</b>
+  <a href="#health">16. Health checks</a>
+  <a href="#trouble">17. Troubleshooting</a>
+  <a href="#upkeep">18. Keeping this runbook current</a>
+</nav>
+<main>
+
+<h1>KMCH stack runbook</h1>
+<p class="sub">How to run the KMCH stack in development (the demo on the KMCH Windows machine) and in production (a Linux server with HTTPS). Last updated 2027-01-02. Source: <code>kmch-bi/docs/runbook.html</code>; section 18 says when it must change.</p>
+
+<div class="note">Passwords and secrets are never written here. Each lives in the <code>.env</code> file of its repo (never committed), or in Metabase / kmch-admin's own account store. Steps marked <span class="tag untested">not yet tested</span> are written from the configuration but have not been run end to end.</div>
+
+<h2 id="stack">1. The stack</h2>
+<table>
+<tr><th>Part</th><th>Repo (branch <code>main</code> = production)</th><th>What it does</th><th>Containers</th></tr>
+<tr><td>Warehouse</td><td><a href="https://github.com/Panoppar/kmch-bi">kmch-bi</a></td><td>MySQL warehouse (bronze / silver / gold), landing zone (SeaweedFS, S3), ELT pipeline for the public and hospital domains, Metabase (22 public + 4 hospital dashboards)</td><td><code>kmch-bi-warehouse-db</code>, <code>kmch-bi-landing-zone</code>, <code>kmch-bi-metabase</code>, <code>elt-runner</code> (run on demand)</td></tr>
+<tr><td>Front door</td><td>VM_Hardening, <code>reverse-proxy-waf/</code> (local repo, not on GitHub yet)</td><td>Caddy + Coraza WAF (OWASP CRS) + rate limit in front of every web app, one subdomain each; certificates from Let's Encrypt (dev: Caddy's local CA)</td><td><code>waf-proxy</code></td></tr>
+<tr><td>Monitoring</td><td>VM_Hardening, <code>observability/</code></td><td>Prometheus (server, container and Caddy metrics), Loki + Alloy (container logs, server logs, Caddy access log), Grafana</td><td><code>prometheus</code>, <code>node-exporter</code>, <code>cadvisor</code>, <code>loki</code>, <code>alloy</code>, <code>grafana</code></td></tr>
+<tr><td>Server hardening</td><td>VM_Hardening, <code>vm-baseline-hardening.sh</code>, <code>phase2-hardening/</code></td><td>Firewall, SSH, log retention (CCA §26 / PDPA), Timeshift snapshots before and after changes</td><td>none (run once per VM)</td></tr>
+<tr><td>Upload page</td><td><a href="https://github.com/Panoppar/kmch-admin">kmch-admin</a></td><td>Staff sign in and upload csvdyn's output pairs into the landing zone</td><td><code>kmch-admin</code></td></tr>
+<tr><td>ML</td><td><a href="https://github.com/Panoppar/ML">ML</a></td><td>Reads gold, writes 3 append-only tables (area clusters, community types, area priority)</td><td><code>ml-runner</code> (run on demand)</td></tr>
+<tr><td>De-identification</td><td><a href="https://github.com/Panoppar/csvdyn">csvdyn</a></td><td>Desktop app on staff PCs: turns hospital CSV exports into de-identified <code>.processed.csv</code> + <code>.manifest.json</code> pairs. Its <code>config/rules.yaml</code> is the one copy of the report rules (kmch-bi and kmch-admin pin it as a submodule)</td><td>none (Windows app)</td></tr>
+<tr><td>Patient app</td><td><a href="https://github.com/Panoppar/kmch-screening-frontend">kmch-screening-frontend</a></td><td>Screening app opened from LINE (LIFF), satisfaction survey at <code>/satisfaction</code></td><td><code>kmch-screening-frontend-1</code></td></tr>
+<tr><td>Screening API</td><td><a href="https://github.com/Panoppar/kmch-screening-backend">kmch-screening-backend</a></td><td>Scores screenings, stores them and survey answers; its compose file starts the whole screening stack</td><td><code>kmch-screening-backend-1</code></td></tr>
+<tr><td>Screening DB</td><td><a href="https://github.com/Panoppar/kmch-screening-db">kmch-screening-db</a></td><td>MySQL and its migrations (included by the backend's compose file)</td><td><code>kmch-screening-mysql-1</code>, <code>migrate</code> (runs on start)</td></tr>
+<tr><td>Scoring engine</td><td><a href="https://github.com/Panoppar/kmch-screening-engine">kmch-screening-engine</a></td><td>Shared scoring package, installed by the app and the API from a version tag (now <code>v0.1.0</code>)</td><td>none (library)</td></tr>
+</table>
+<p>Docker networks: <code>kmch-bi-net</code> (warehouse, landing zone, Metabase, kmch-admin, ML), <code>kmch-screening_default</code> (screening DB, API, app) and <code>obs-net</code> (monitoring). Caddy joins all three and reaches each app by service name. In production only Caddy's 80 and 443 are open.</p>
+<h3 id="ports">Ports on the dev PC</h3>
+<p>Check this list before giving a new service a host port, and add the new one here in the same change. Monitoring containers publish nothing to the PC; they're reached through Caddy or over <code>obs-net</code>.</p>
+<table>
+<tr><th>Host port</th><th>Bound to</th><th>Service (container)</th><th>Setting to move it</th></tr>
+<tr><td>80, 443 (+443/udp)</td><td>all addresses</td><td>Caddy (<code>waf-proxy</code>); 80 only redirects to https</td><td>VM_Hardening <code>reverse-proxy-waf/docker-compose.yml</code></td></tr>
+<tr><td>3000</td><td>127.0.0.1</td><td>Metabase (<code>kmch-bi-metabase</code>)</td><td>kmch-bi <code>.env</code></td></tr>
+<tr><td>3306</td><td>127.0.0.1</td><td>Screening MySQL (<code>kmch-screening-mysql-1</code>)</td><td>backend dev compose</td></tr>
+<tr><td>3308</td><td>127.0.0.1</td><td>Warehouse MySQL (<code>kmch-bi-warehouse-db</code>)</td><td>kmch-bi <code>.env</code></td></tr>
+<tr><td>8081</td><td>all addresses (dev only)</td><td>Patient app (<code>kmch-screening-frontend-1</code>)</td><td>backend dev compose</td></tr>
+<tr><td>8090</td><td>all addresses (dev only)</td><td>Screening API (<code>kmch-screening-backend-1</code>)</td><td>backend dev compose</td></tr>
+<tr><td>8091</td><td>127.0.0.1</td><td>Upload page (<code>kmch-admin</code>)</td><td>kmch-admin <code>.env</code> <code>ADMIN_HOST_PORT</code></td></tr>
+<tr><td>8333</td><td>127.0.0.1</td><td>Landing zone S3 API (<code>kmch-bi-landing-zone</code>)</td><td>kmch-bi <code>LANDING_S3_HOST_PORT</code> (e.g. 8343)</td></tr>
+<tr><td>8888</td><td>127.0.0.1</td><td>Landing-zone file browser</td><td>kmch-bi <code>LANDING_FILER_UI_HOST_PORT</code> (e.g. 8898)</td></tr>
+<tr><td>11434</td><td>—</td><td>Not KMCH: Ollama, already running on this PC</td><td>—</td></tr>
+</table>
+<p>Inside Docker only (no host port): Prometheus 9090, Loki 3100, node-exporter 9100, cAdvisor 8080, Grafana 3000, Caddy metrics 9180. Windows itself holds 135, 445, 5040, 7680 and 49664–49669. Free ranges that are safe for new services: 8092–8099 and 3309–3319.</p>
+
+<h2 id="envs">2. Dev and prod</h2>
+<table>
+<tr><th></th><th><span class="tag dev">dev</span> demo</th><th><span class="tag prod">prod</span> production</th></tr>
+<tr><td>Machine</td><td>KMCH Windows PC, Docker Desktop</td><td>Linux server (Ubuntu LTS), Docker Engine + Compose v2, hardened with VM_Hardening. Size 4 vCPU / 8 GB with monitoring (monitoring alone uses about 1.2 GB; 2 vCPU / 4 GB is too small for both)</td></tr>
+<tr><td>Branches</td><td><code>dev</code> where you need its tools (mock loader, demo screening stack); otherwise <code>main</code></td><td><code>main</code> only. Never deploy from <code>dev</code></td></tr>
+<tr><td>Data</td><td>csvdyn's mock hospital files (39), real public data</td><td>Real hospital files uploaded by staff, real public data</td></tr>
+<tr><td>Web access</td><td><code>http://localhost:&lt;port&gt;</code>, or <code>https://*.kmch.localhost</code> through Caddy in dev mode (section 3)</td><td>HTTPS through Caddy on five subdomains (section 10)</td></tr>
+<tr><td>Caddy mode</td><td><code>CADDY_MODE=dev</code>: Caddy's local CA, WAF detection only, staff sites open to private addresses</td><td><code>CADDY_MODE=prod</code>: Let's Encrypt, staff sites limited to <code>STAFF_NETWORKS</code></td></tr>
+<tr><td>LINE login</td><td>Skipped (<code>LINE_AUTH_DEV_BYPASS=true</code>, test user)</td><td>Required; the API refuses to start with the bypass on</td></tr>
+<tr><td><code>ENVIRONMENT</code> (kmch-bi)</td><td><code>development</code></td><td><code>production</code> (the mock loader refuses to run)</td></tr>
+<tr><td><code>COOKIE_SECURE</code> (kmch-admin)</td><td><code>false</code> (plain http)</td><td><code>true</code></td></tr>
+</table>
+<p>Code goes to <code>main</code> through a feature branch and pull request; then <code>main</code> is merged into <code>dev</code>. <code>dev</code> is never merged into <code>main</code>. CI on <code>main</code> fails if dev-only files arrive there.</p>
+
+<!-- ================================================================== DEV -->
+<h2 id="dev-start">3. <span class="tag dev">dev</span> Start the demo</h2>
+<p>All repos sit side by side in <code>C:\Users\PunPun\Desktop\Workspace\KMITL</code> (the frontend in a folder named <code>kmch-screening-frontend</code>). Commands are for PowerShell. Start in this order:</p>
+<ol class="steps">
+<li><b>Docker Desktop</b> running.</li>
+<li><b>Warehouse:</b>
+<pre><code>cd kmch-bi
+docker compose up -d warehouse-db landing-zone metabase
+docker compose build elt-runner        # after any pipeline code change</code></pre>
+If 8333/8888/3000 are taken: put <code>LANDING_S3_HOST_PORT=8343</code> and <code>LANDING_FILER_UI_HOST_PORT=8898</code> in <code>.env</code> (or in front of every command).</li>
+<li><b>Upload page:</b> <code>cd ..\kmch-admin; docker compose up -d --build</code> (its <code>.env</code> has <code>COOKIE_SECURE=false</code> for plain http).</li>
+<li><b>Screening stack</b> (database, migrations, API, app), from the backend's <code>dev</code> branch with the frontend folder on its <code>dev</code> branch:
+<pre><code>cd ..\kmch-screening-backend; git switch dev
+docker compose -f docker-compose.dev.yml up -d --build</code></pre>
+LINE login is skipped and passwords are fixed (<code>dev/db.env</code>): demo only. Switch back with <code>git switch main</code> afterwards if you work on production code.</li>
+<li><b>Monitoring and front door</b> (optional; for trying HTTPS, the WAF and Grafana), from VM_Hardening's <code>dev</code> branch. Its <code>dev/</code> folder has the settings: copy <code>dev/observability.env</code> to <code>observability\.env</code> (set a Grafana password) and <code>dev/reverse-proxy-waf.env</code> to <code>reverse-proxy-waf\.env</code>.
+<pre><code>cd ..\VM_Hardening\observability
+docker compose -f docker-compose.yml -f ..\dev\observability.dev.yml up -d   # the override fixes node-exporter on Docker Desktop
+cd ..\reverse-proxy-waf
+docker compose up -d --build                   # last: joins kmch-bi-net, kmch-screening_default, obs-net</code></pre>
+Browsers show a certificate warning until Windows trusts Caddy's local CA, once per PC <span class="tag untested">not yet tested</span>:
+<pre><code>docker cp waf-proxy:/data/caddy/pki/authorities/local/root.crt $env:TEMP\kmch-caddy-root.crt
+certutil -user -addstore Root $env:TEMP\kmch-caddy-root.crt    # Windows asks to confirm</code></pre>
+To use the patient app through Caddy, rebuild it with the https API address: <code>$env:DEV_API_BASE_URL="https://screening-api.kmch.localhost"; docker compose -f docker-compose.dev.yml up -d --build frontend</code> in the backend folder (the API already allows both addresses).</li>
+</ol>
+<table>
+<tr><th>URL</th><th>What</th><th>Sign-in</th></tr>
+<tr><td>http://localhost:8081</td><td>Patient app; <code>/satisfaction</code> is the survey</td><td>none (test user)</td></tr>
+<tr><td>http://localhost:8090/healthz</td><td>Screening API</td><td>none</td></tr>
+<tr><td>http://localhost:8091</td><td>Upload page</td><td>demo account <code>mock.test</code></td></tr>
+<tr><td>http://localhost:3000</td><td>Metabase</td><td>admin (kmch-bi <code>.env</code>: <code>METABASE_ADMIN_EMAIL</code>) or view-only <code>staff@kmch-bi.local</code></td></tr>
+<tr><td>http://localhost:8888</td><td>Landing-zone file browser</td><td>none (localhost only)</td></tr>
+<tr><td>127.0.0.1:3308 / 3306</td><td>Warehouse MySQL / screening MySQL</td><td>accounts in each <code>.env</code></td></tr>
+<tr><td>https://screening.kmch.localhost</td><td>Patient app through Caddy</td><td>none</td></tr>
+<tr><td>https://screening-api.kmch.localhost/healthz</td><td>Screening API through Caddy</td><td>none</td></tr>
+<tr><td>https://dashboards.kmch.localhost</td><td>Metabase through Caddy</td><td>as above</td></tr>
+<tr><td>https://upload.kmch.localhost</td><td>Upload page through Caddy (secure cookie works here)</td><td>as above</td></tr>
+<tr><td>https://grafana.kmch.localhost</td><td>Grafana: metrics and logs</td><td><code>admin</code>, password in VM_Hardening <code>observability\.env</code></td></tr>
+</table>
+
+<h2 id="dev-data">4. <span class="tag dev">dev</span> Demo data</h2>
+<p>The demo machine already holds csvdyn's 39 mock files. To load them somewhere new:</p>
+<ol class="steps">
+<li>csvdyn's <code>dev</code> branch has <code>mock_data/</code>. Process them with the csvdyn desktop app to get <code>.processed.csv</code> + <code>.manifest.json</code> pairs.</li>
+<li>Upload the pairs on the upload page, or land them all at once with kmch-bi's <code>dev</code> branch tool <code>tools/load_mock_hospital_data.py</code> (refuses when <code>ENVIRONMENT=production</code>).</li>
+<li>Load: <code>docker compose run --rm elt-runner python run_pipeline.py --domain hospital</code>.</li>
+</ol>
+<p>The mock data ends on 2026-12-31: the OPD dashboard opens on today's date, so pick a 2026 date in its filter to see data.</p>
+
+<h2 id="dev-work">5. <span class="tag dev">dev</span> Day to day</h2>
+<pre><code># pipeline (from kmch-bi)
+docker compose run --rm elt-runner                                          # both domains
+docker compose run --rm elt-runner python run_pipeline.py --domain hospital  # seconds
+docker compose run --rm elt-runner python run_pipeline.py --domain public    # ~30 min, asks every source for news
+
+# ML, then the dashboard aggregates that use it
+cd ..\ML; docker compose build ml-runner; docker compose run --rm ml-runner; cd ..\kmch-bi
+docker compose run --rm --no-deps --entrypoint python elt-runner -c "import run_pipeline; run_pipeline.segmentation_step()"
+
+# Metabase scripts (Python on the host: pip install -r metabase\requirements.txt)
+$env:MB_URL="http://localhost:3000"; $env:MB_EMAIL="..."; $env:MB_PASSWORD="..."; $env:PYTHONIOENCODING="utf-8"
+python metabase\hospital\setup_metabase.py     # hospital dashboards
+python metabase\build_public_dashboards.py     # 22 public dashboards (~25 min; run it detached)
+python metabase\verify_cards.py                # every card (~15 min); expect 0 errors</code></pre>
+<div class="note">Both dashboard scripts delete and rebuild their own collection. Any edit made by hand in Metabase is lost: put it into the script first.</div>
+<p>Trying HTTPS locally: the production Caddyfile (section 10) can run with Caddy's own certificates by adding <code>local_certs</code> to its global block and using <code>*.localhost</code> domains. <span class="tag untested">not yet tested</span> against the running apps.</p>
+
+<h2 id="dev-stop">6. <span class="tag dev">dev</span> Stop and reset</h2>
+<pre><code>cd kmch-bi;   docker compose stop
+cd ..\kmch-admin;  docker compose stop
+cd ..\kmch-screening-backend;  docker compose -f docker-compose.dev.yml stop
+cd ..\VM_Hardening\reverse-proxy-waf;  docker compose stop
+cd ..\observability;  docker compose stop</code></pre>
+<div class="note"><b>Never</b> run <code>docker compose down -v</code> in kmch-bi, and never delete the <code>kmch-bi_landing_zone_data</code> volume: it is the only copy of past DOE/DDS reports and of every uploaded hospital file. To rebuild silver/gold from bronze instead: <code>FORCE_FULL_REFRESH=1</code> on a pipeline run.</div>
+
+<!-- ================================================================= PROD -->
+<h2 id="prod-server">7. <span class="tag prod">prod</span> The server</h2>
+<ol class="steps">
+<li><b>Harden the VM first</b> with VM_Hardening's <code>README.md</code>: Timeshift snapshot, <code>vm-baseline-hardening.sh</code> (set <code>SSH_PORT</code>, <code>ADMIN_NETWORK_CIDR</code>, <code>LOG_RETENTION_DAYS=90</code>), then <code>phase2-hardening/</code> and its <code>phase2-verify.sh</code>, and an "after" snapshot. Take a snapshot before and after each later step that opens ports or adds containers.</li>
+<li>Ubuntu LTS, Docker Engine and the Compose v2 plugin, <code>git</code>, <code>python3-venv</code> (for the Metabase scripts). Timezone <code>Asia/Bangkok</code> (<code>timedatectl set-timezone Asia/Bangkok</code>): the schedule in section 13 uses local time.</li>
+<li>Firewall (ufw, default deny from the hardening): SSH from the admins' addresses only, 80 and 443 from anywhere (Let's Encrypt must reach them), and node-exporter's 9100 from the <code>obs-net</code> subnet only (<code>docker network inspect obs-net</code> for the subnet; see VM_Hardening <code>deployments/kmch-line-app-20260611/README.md</code>). Nothing else.</li>
+<li>Check out every repo on <code>main</code>, side by side:
+<pre><code>sudo mkdir -p /opt/kmch &amp;&amp; sudo chown "$USER" /opt/kmch &amp;&amp; cd /opt/kmch
+git clone --recurse-submodules https://github.com/Panoppar/kmch-bi
+git clone --recurse-submodules https://github.com/Panoppar/kmch-admin
+git clone https://github.com/Panoppar/ML
+git clone https://github.com/Panoppar/kmch-screening-backend
+git clone https://github.com/Panoppar/kmch-screening-db
+git clone https://github.com/Panoppar/kmch-screening-frontend
+# VM_Hardening has no GitHub remote yet: copy its main branch here as /opt/kmch/VM_Hardening</code></pre>
+csvdyn is not needed on the server (it runs on staff PCs); the engine comes from its tag.</li>
+</ol>
+<p>Sizing: the configured limits are warehouse-db 1 GB, elt-runner 1.5 GB, landing zone 512 MB, Metabase 1 GB, ml-runner 1 GB, kmch-admin 384 MB, Caddy 256 MB, plus the screening MySQL, API and app, plus monitoring (measured on the dev PC: Grafana ~500 MB, cAdvisor ~250 MB, Prometheus ~170 MB, Alloy ~120 MB, Loki ~70 MB). elt-runner and ml-runner only run during their jobs and never at the same time (section 13). Plan 4 vCPU / 8 GB and watch memory in the first weeks (<code>docker stats</code>, or Grafana).</p>
+
+<h2 id="prod-settings">8. <span class="tag prod">prod</span> Settings</h2>
+<p>Each repo has a <code>.env.example</code> with every setting explained and no passwords. Copy it to <code>.env</code> and fill it in. Generate every secret with <code>openssl rand -base64 32</code>. Keep a copy of all <code>.env</code> files in the hospital's password safe.</p>
+<table>
+<tr><th>File</th><th>Must set for production</th></tr>
+<tr><td><code>kmch-bi/.env</code></td><td><code>ENVIRONMENT=production</code>; all <code>DWH_*_PASSWORD</code>; <code>LANDING_SECRET_KEY</code>; <code>METABASE_ADMIN_EMAIL</code> / <code>METABASE_ADMIN_PASSWORD</code>. The database passwords are applied when the warehouse first starts on an empty volume; changing them later needs <code>ALTER USER</code> too.</td></tr>
+<tr><td><code>kmch-bi/seaweedfs_s3_config.json</code></td><td>From <code>seaweedfs_s3_config.json.example</code>. Two logins: <code>dwh_landing</code> (the pipeline; same secret as <code>LANDING_SECRET_KEY</code> above) and <code>kmch_admin</code> (the upload page: list the bucket, write only under <code>hospital/incoming/</code>, no read).</td></tr>
+<tr><td><code>kmch-admin/.env</code></td><td><code>SESSION_SECRET</code> (32+ characters); <code>COOKIE_SECURE=true</code>; <code>TRUST_PROXY=loopback, uniquelocal</code> (behind the Caddy container); <code>LANDING_ACCESS_KEY=kmch_admin</code> and its secret.</td></tr>
+<tr><td><code>kmch-screening-backend/.env</code></td><td><code>DB_PASSWORD</code>, <code>DB_ROOT_PASSWORD</code>; <code>LINE_CHANNEL_ID</code>; <code>INTERNAL_API_SECRET</code>; <code>BOOKING_SYSTEM_URL</code>; <code>CORS_ORIGIN=https://&lt;APP_DOMAIN&gt;</code>; <code>TRUST_PROXY=1</code>; build settings <code>VITE_API_BASE_URL=https://&lt;API_DOMAIN&gt;</code> and <code>VITE_LIFF_ID</code>. The API refuses to start in production with the LINE bypass, a placeholder secret or <code>CORS_ORIGIN=*</code>.</td></tr>
+<tr><td><code>ML/.env</code></td><td><code>DWH_DB_PASSWORD</code> = kmch-bi's <code>DWH_KMCH_ML_RW_PASSWORD</code>; <code>DWH_NETWORK=kmch-bi-net</code>.</td></tr>
+<tr><td><code>VM_Hardening/reverse-proxy-waf/.env</code></td><td><code>CADDY_MODE=prod</code>, <code>ACME_EMAIL</code>, the five <code>*_DOMAIN</code> values, <code>STAFF_NETWORKS</code>, <code>WAF_ENGINE</code>, <code>RATE_LIMIT_PER_MINUTE</code> (section 10).</td></tr>
+<tr><td><code>VM_Hardening/observability/.env</code></td><td><code>DOMAIN</code>; <code>GRAFANA_ADMIN_PASSWORD</code>; <code>GRAFANA_DOMAIN</code>, <code>GRAFANA_ROOT_URL=https://&lt;GRAFANA_DOMAIN&gt;/</code>, <code>GRAFANA_SUB_PATH=false</code>.</td></tr>
+</table>
+
+<h2 id="prod-start">9. <span class="tag prod">prod</span> First start</h2>
+<pre><code>cd /opt/kmch/VM_Hardening/observability &amp;&amp; docker compose up -d   # first: creates obs-net and the Caddy log volume
+cd /opt/kmch/kmch-bi
+docker compose up -d warehouse-db landing-zone metabase      # creates kmch-bi-net
+docker compose build elt-runner
+cd ../kmch-admin &amp;&amp; docker compose up -d --build
+cd ../ML &amp;&amp; docker compose build ml-runner
+cd ../kmch-screening-backend &amp;&amp; docker compose up -d --build   # DB, migrations, API, app
+cd ../VM_Hardening/reverse-proxy-waf &amp;&amp; docker compose up -d --build   # last: needs all three networks
+docker ps --format '{{.Names}}\t{{.Status}}'                  # all "Up", databases "(healthy)"</code></pre>
+
+<h2 id="https">10. <span class="tag prod">prod</span> HTTPS and monitoring (VM_Hardening)</h2>
+<p>Caddy (VM_Hardening <code>reverse-proxy-waf/</code>, container <code>waf-proxy</code>) is the only thing reachable from outside. Every app gets its own subdomain, so each has its own browser origin, cookies and access rule. Caddy gets a certificate for each name from Let's Encrypt on first start and renews it by itself. Every site goes through the Coraza WAF (OWASP Core Rule Set), gets HSTS and security headers, and writes a JSON access log that Alloy ships to Loki.</p>
+<table>
+<tr><th>Setting</th><th>Site</th><th>Goes to</th><th>Who can open it</th></tr>
+<tr><td><code>APP_DOMAIN</code></td><td>Patient app and survey (also the LIFF endpoint URL)</td><td><code>frontend:80</code></td><td>everyone; rate limited per IP, 10 MB bodies</td></tr>
+<tr><td><code>API_DOMAIN</code></td><td>Screening API</td><td><code>backend:8080</code></td><td>everyone (the app calls it from patients' phones); rate limited, 10 MB</td></tr>
+<tr><td><code>DASHBOARD_DOMAIN</code></td><td>Metabase</td><td><code>metabase:3000</code></td><td><code>STAFF_NETWORKS</code> only (others get 403)</td></tr>
+<tr><td><code>UPLOAD_DOMAIN</code></td><td>Upload page</td><td><code>admin:8091</code> (uploads up to 110 MB)</td><td><code>STAFF_NETWORKS</code> only</td></tr>
+<tr><td><code>GRAFANA_DOMAIN</code></td><td>Grafana (metrics and logs)</td><td><code>grafana:3000</code></td><td><code>STAFF_NETWORKS</code> only</td></tr>
+</table>
+<ol class="steps">
+<li><b>DNS:</b> an A record (and AAAA if the server has IPv6) for each of the five names, pointing at the server's public address. Check with <code>dig +short &lt;domain&gt;</code> before starting Caddy; a failed attempt counts towards Let's Encrypt's limits.</li>
+<li><b>Ports 80 and 443</b> open from the internet, also for the staff-only sites (Let's Encrypt checks each name; the staff-only rule applies after that).</li>
+<li><b>Monitoring first:</b> in <code>VM_Hardening/observability</code>, <code>cp .env.example .env</code>, fill it in (section 8), <code>docker compose up -d</code>. Check <code>docker compose logs alloy</code> for config errors.</li>
+<li><b>Caddy settings:</b> <code>cp .env.example .env</code> in <code>VM_Hardening/reverse-proxy-waf</code>; <code>CADDY_MODE=prod</code>, the domains, <code>ACME_EMAIL</code> (expiry warnings go there) and <code>STAFF_NETWORKS</code> (the hospital's public and internal address ranges as CIDRs, space-separated).</li>
+<li><b>Check and start</b> (snapshot first, VM_Hardening README):
+<pre><code>cd /opt/kmch/VM_Hardening/reverse-proxy-waf
+docker compose build
+docker compose run --rm --no-deps waf-proxy caddy validate --config /etc/caddy/Caddyfile
+docker compose up -d
+docker compose logs -f waf-proxy      # wait for "certificate obtained successfully" for all five</code></pre></li>
+<li><b>App settings that depend on the domains</b> (then rebuild or restart those apps):
+  <ul>
+  <li>screening backend <code>.env</code>: <code>CORS_ORIGIN=https://&lt;APP_DOMAIN&gt;</code> (several origins: comma-separated), <code>VITE_API_BASE_URL=https://&lt;API_DOMAIN&gt;</code>, <code>TRUST_PROXY=1</code>; <code>docker compose up -d --build</code>.</li>
+  <li>kmch-admin <code>.env</code>: <code>COOKIE_SECURE=true</code>, <code>TRUST_PROXY=loopback, uniquelocal</code>; <code>docker compose up -d</code>.</li>
+  <li>Metabase: Admin → Settings → General → Site URL = <code>https://&lt;DASHBOARD_DOMAIN&gt;</code>.</li>
+  <li>LINE Developers console: LIFF endpoint URL = <code>https://&lt;APP_DOMAIN&gt;</code>.</li>
+  </ul></li>
+<li><b>Verify:</b> <code>curl -sI https://&lt;API_DOMAIN&gt;/healthz</code> → 200 with <code>strict-transport-security</code>; <code>http://</code> redirects (308) to <code>https://</code>; the staff sites give 403 from a phone on mobile data and work from the hospital network; in Grafana, Prometheus shows the <code>caddy</code>, <code>cadvisor</code> and <code>node-exporter</code> targets up, and Loki has <code>{job="caddy"}</code> lines.</li>
+<li><b>WAF:</b> it starts with <code>WAF_ENGINE=DetectionOnly</code> (logs what it would block). After a week with no false positives in <code>docker compose logs waf-proxy | grep -i coraza</code>, set <code>WAF_ENGINE=On</code> and <code>docker compose up -d</code>. Metabase's own query editor is the usual false positive.</li>
+</ol>
+<div class="note">The certificates live in the <code>reverse-proxy-waf_caddy_data</code> volume: back it up and never delete it. Let's Encrypt issues at most 5 identical certificates a week. If the server can't be reached from the internet on port 80/443, use Let's Encrypt's DNS check instead: it needs a Caddy build with the DNS provider's module and an API token, and a change to this setup.</div>
+<p>Status: tested end to end on the dev PC in dev mode (2027-01-02): all five sites 200 over HTTPS with HSTS, http→https redirect, CORS from the app's https origin, sign-in and upload through Caddy, a SQL-injection probe logged by the WAF, all three Prometheus targets up. <span class="tag untested">not yet tested</span> with real domains and Let's Encrypt certificates.</p>
+
+<h2 id="prod-first">11. <span class="tag prod">prod</span> First data, dashboards, accounts</h2>
+<pre><code>cd /opt/kmch/kmch-bi
+docker compose run --rm elt-runner python run_pipeline.py --domain public     # ~30 min
+cd ../ML &amp;&amp; docker compose run --rm ml-runner &amp;&amp; cd ../kmch-bi
+docker compose run --rm --no-deps --entrypoint python elt-runner -c "import run_pipeline; run_pipeline.segmentation_step()"
+
+python3 -m venv ~/mb-venv &amp;&amp; ~/mb-venv/bin/pip install -r metabase/requirements.txt
+export MB_URL=http://127.0.0.1:3000 MB_EMAIL=... MB_PASSWORD=... PYTHONIOENCODING=utf-8
+~/mb-venv/bin/python metabase/hospital/setup_metabase.py        # first-run setup + hospital dashboards
+nohup ~/mb-venv/bin/python metabase/build_public_dashboards.py &gt; ~/build.log 2&gt;&amp;1 &amp;   # ~25 min
+~/mb-venv/bin/python metabase/verify_cards.py                    # after the build; expect 0 errors</code></pre>
+<p>Accounts:</p>
+<ul>
+<li><b>Upload page:</b> <code>cd /opt/kmch/kmch-admin &amp;&amp; docker compose run --rm admin node dist/server/cli/user.js add &lt;name&gt;</code> (asks for the password). <code>... disable &lt;name&gt;</code> and <code>... list</code> likewise.</li>
+<li><b>Metabase:</b> Admin → People. <code>setup_metabase.py</code> creates the view-only <code>staff@kmch-bi.local</code> without a password: set one there.</li>
+</ul>
+
+<h2 id="golive">12. <span class="tag prod">prod</span> Go-live checklist</h2>
+<ul>
+<li>☐ Every repo on <code>main</code>; nothing from <code>dev</code> on the server.</li>
+<li>☐ <code>ENVIRONMENT=production</code> in kmch-bi; no mock hospital files in <code>hospital/incoming/</code> (if the server started from the demo data: remove the mock pairs, their bronze tables and <code>load_log</code> rows, then <code>FORCE_FULL_REFRESH=1 ... --domain hospital</code>; see <code>TODO.md</code>).</li>
+<li>☐ No demo accounts (<code>mock.test</code>) and no passwords that were ever shared in a chat or a document.</li>
+<li>☐ VM hardened and snapshotted (VM_Hardening README).</li>
+<li>☐ HTTPS working on all five subdomains; staff sites refuse outside addresses; WAF mode decided.</li>
+<li>☐ Monitoring: all Prometheus targets up, logs arriving in Loki, Grafana admin password changed from anything shared.</li>
+<li>☐ Schedule installed (section 13) and its first night checked.</li>
+<li>☐ Backups running, copied off the server, and one restore tried (section 14).</li>
+<li>☐ <code>verify_cards.py</code>: 0 errors.</li>
+</ul>
+
+<h2 id="schedule">13. <span class="tag prod">prod</span> Schedule</h2>
+<p>Nothing runs by itself yet. Install with <code>crontab -e</code> as the user that owns <code>/opt/kmch</code>. <code>flock</code> stops a job starting while the previous one still runs. Times are the server's timezone, which must be Asia/Bangkok (section 7; Ubuntu's cron ignores <code>CRON_TZ</code>).</p>
+<pre><code># public data (~30 min): daily 01:00
+0 1 * * *     cd /opt/kmch/kmch-bi &amp;&amp; flock -n /tmp/kmch-elt.lock docker compose run --rm elt-runner python run_pipeline.py --domain public &gt;&gt; /var/log/kmch/public.log 2&gt;&amp;1
+# ML: daily 02:00, after the public run
+0 2 * * *     cd /opt/kmch/ML &amp;&amp; flock -n /tmp/kmch-ml.lock docker compose run --rm ml-runner &gt;&gt; /var/log/kmch/ml.log 2&gt;&amp;1
+# dashboard aggregates that use ML's output: daily 02:30
+30 2 * * *    cd /opt/kmch/kmch-bi &amp;&amp; flock -n /tmp/kmch-elt.lock docker compose run --rm --no-deps --entrypoint python elt-runner -c "import run_pipeline; run_pipeline.segmentation_step()" &gt;&gt; /var/log/kmch/aggregates.log 2&gt;&amp;1
+# hospital uploads: every 15 min, 06:00-22:00
+*/15 6-21 * * * cd /opt/kmch/kmch-bi &amp;&amp; flock -n /tmp/kmch-elt.lock docker compose run --rm elt-runner python run_pipeline.py --domain hospital &gt;&gt; /var/log/kmch/hospital.log 2&gt;&amp;1
+# backups: daily 03:30 (section 14)
+30 3 * * *    /opt/kmch/backup.sh &gt;&gt; /var/log/kmch/backup.log 2&gt;&amp;1</code></pre>
+<p>Create <code>/var/log/kmch</code> first, and rotate it with a <code>logrotate</code> entry (weekly, keep 8). ML exits with code 2 and writes nothing when a required input (population data) is missing; that shows in <code>ml.log</code>. <span class="tag untested">not yet tested</span> on the server.</p>
+
+<h2 id="backup">14. <span class="tag prod">prod</span> Backups and restore</h2>
+<p>What to keep, and why:</p>
+<table>
+<tr><th>What</th><th>Where</th><th>Why</th></tr>
+<tr><td>Warehouse and Metabase app database</td><td><code>kmch-bi-warehouse-db</code>: bronze, silver, gold, metabase_app</td><td>ML history (append-only), dashboards and accounts</td></tr>
+<tr><td>Landing zone</td><td>volume <code>kmch-bi_landing_zone_data</code></td><td>Only copy of past DOE/DDS reports and every uploaded hospital file; bronze can be rebuilt from it</td></tr>
+<tr><td>Screening database</td><td><code>kmch-screening-mysql-1</code>: kmch_screening</td><td>Screenings and survey answers</td></tr>
+<tr><td>Upload page accounts and audit log</td><td>volume <code>kmch-admin_admin_data</code></td><td>Staff accounts, who uploaded what</td></tr>
+<tr><td>Certificates</td><td>volume <code>reverse-proxy-waf_caddy_data</code></td><td>Avoids re-issuing (rate limits)</td></tr>
+<tr><td>Grafana dashboards and users</td><td>volume <code>observability_grafana_data</code></td><td>Dashboards made by hand. Metrics and logs themselves (15 days) aren't backed up</td></tr>
+<tr><td>Settings</td><td>every <code>.env</code> and <code>seaweedfs_s3_config.json</code></td><td>Secrets; keep in the password safe, not next to the backups</td></tr>
+</table>
+<p><code>/opt/kmch/backup.sh</code> <span class="tag untested">not yet tested</span>:</p>
+<pre><code>#!/bin/sh
+set -eu
+D=/var/backups/kmch/$(date +%F); mkdir -p "$D"
+docker exec kmch-bi-warehouse-db sh -c 'exec mysqldump -uroot -p"$MYSQL_ROOT_PASSWORD" --single-transaction --routines --databases bronze silver gold metabase_app' | gzip &gt; "$D/warehouse.sql.gz"
+docker exec kmch-screening-mysql-1 sh -c 'exec mysqldump -uroot -p"$MYSQL_ROOT_PASSWORD" --single-transaction --routines --databases kmch_screening' | gzip &gt; "$D/screening.sql.gz"
+for v in kmch-bi_landing_zone_data kmch-admin_admin_data reverse-proxy-waf_caddy_data observability_grafana_data; do
+  docker run --rm -v "$v":/v:ro -v "$D":/b alpine tar czf "/b/$v.tgz" -C /v .
+done
+find /var/backups/kmch -mindepth 1 -maxdepth 1 -mtime +14 -exec rm -rf {} +   # keep 14 days here
+# then copy "$D" off the server (the hospital's backup storage); a backup on the same disk is not a backup</code></pre>
+<p>Restore (into empty volumes, stack stopped): databases with <code>gunzip -c x.sql.gz | docker exec -i &lt;container&gt; sh -c 'exec mysql -uroot -p"$MYSQL_ROOT_PASSWORD"'</code>; volumes with <code>docker run --rm -v &lt;volume&gt;:/v -v /path:/b alpine tar xzf /b/&lt;volume&gt;.tgz -C /v</code>. Try one restore on a spare machine before go-live, and then every few months.</p>
+
+<h2 id="deploy">15. <span class="tag prod">prod</span> Deploying changes</h2>
+<p>Only merged <code>main</code> goes to the server, and only after its CI passed.</p>
+<table>
+<tr><th>Repo changed</th><th>On the server</th></tr>
+<tr><td>kmch-bi pipeline / SQL</td><td><code>git pull --recurse-submodules &amp;&amp; docker compose build elt-runner</code>; the next scheduled run uses it. New silver/gold logic: one run with <code>FORCE_FULL_REFRESH=1</code>.</td></tr>
+<tr><td>kmch-bi compose / Metabase image</td><td><code>git pull &amp;&amp; docker compose up -d</code></td></tr>
+<tr><td>kmch-bi dashboard scripts</td><td><code>git pull</code>, then the script (section 11). It rebuilds its whole collection: edits made by hand in Metabase are lost unless they're in the script.</td></tr>
+<tr><td>kmch-admin</td><td><code>git pull --recurse-submodules &amp;&amp; docker compose up -d --build</code></td></tr>
+<tr><td>ML</td><td><code>git pull &amp;&amp; docker compose build ml-runner</code></td></tr>
+<tr><td>Screening backend / frontend / db</td><td><code>git pull</code> in each, then in the backend: <code>docker compose up -d --build</code> (migrations run on start)</td></tr>
+<tr><td>Scoring engine</td><td>Release a tag (engine README, "Versioning"), bump <code>#vX.Y.Z</code> in both the backend and the frontend together (Dependabot opens both pull requests), deploy both.</td></tr>
+<tr><td>csvdyn rules (<code>config/rules.yaml</code>)</td><td>Bump the <code>vendor/csvdyn</code> submodule in kmch-bi and kmch-admin to the same commit (both CIs check), deploy both, and give staff the matching csvdyn app.</td></tr>
+<tr><td>VM_Hardening <code>reverse-proxy-waf</code></td><td>Update the folder, then <code>docker compose up -d --build</code> (<code>docker compose exec waf-proxy caddy reload --config /etc/caddy/Caddyfile</code> for a Caddyfile-only change)</td></tr>
+<tr><td>VM_Hardening <code>observability</code></td><td>Update the folder, then <code>docker compose up -d</code>; snapshot first if image versions change</td></tr>
+</table>
+
+<!-- ================================================================= BOTH -->
+<h2 id="health">16. Health checks</h2>
+<pre><code>docker ps --format '{{.Names}}\t{{.Status}}'          # everything Up / healthy
+curl -s http://127.0.0.1:8090/healthz                  # {"ok":true}
+curl -s http://127.0.0.1:8091/healthz
+curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:3000/api/health
+python metabase/verify_cards.py                        # 0 errors; known empties below</code></pre>
+<pre><code>-- in the warehouse: what was loaded, what was refused
+SELECT table_name, COUNT(*), MAX(loaded_at) FROM bronze.load_log GROUP BY table_name;
+SELECT * FROM bronze.hospital_rejected_file ORDER BY rejected_at DESC;</code></pre>
+<p>Monitoring: Grafana → Explore shows metrics (Prometheus) and logs (Loki, e.g. <code>{service_name="kmch-bi-metabase"}</code> or <code>{job="caddy"}</code>); Prometheus's targets must all be up. In production also: certificate renewals (<code>docker compose logs waf-proxy</code> in <code>reverse-proxy-waf</code>), and the nightly logs in <code>/var/log/kmch</code>.</p>
+
+<h2 id="trouble">17. Troubleshooting</h2>
+<table>
+<tr><th>Symptom</th><th>Cause / fix</th></tr>
+<tr><td>5 factory cards empty; public run logs HTTP 500 from DIW</td><td>DIW's factory download is down; the October 2026 snapshot is used and switches back automatically when it recovers.</td></tr>
+<tr><td>ML exits with code 2, "required input missing"</td><td>Population data (DOPA) didn't load; run the public pipeline, then ML again. Nothing was written.</td></tr>
+<tr><td>A cluster number changed after an ML run</td><td>Expected: cluster numbers can change between runs. Refer to clusters by profile name.</td></tr>
+<tr><td>Travel times stale</td><td>Routing uses the public OSRM demo server (no guarantee); the last matrix stays in use.</td></tr>
+<tr><td>Hospital file refused</td><td><code>bronze.hospital_rejected_file</code> says why; usually a file that didn't go through csvdyn, or csvdyn rules that differ from kmch-bi's submodule.</td></tr>
+<tr><td>Upload page: "already uploaded"</td><td>The same bytes were landed before; nothing is stored twice.</td></tr>
+<tr><td>Upload page sign-in doesn't stick</td><td>Plain http with <code>COOKIE_SECURE=true</code>: use HTTPS, or <code>false</code> on a dev machine only.</td></tr>
+<tr><td>Screening API won't start: "Refusing to start in production"</td><td>A dev setting is on (LINE bypass, placeholder secret, <code>CORS_ORIGIN=*</code>); fix the backend <code>.env</code>.</td></tr>
+<tr><td>Caddy: "too many certificates" / challenge failed</td><td>DNS not pointing here, port 80/443 closed, or the weekly limit hit; fix, then wait. Don't delete <code>caddy_data</code>.</td></tr>
+<tr><td>Staff get 403 on the dashboards, upload page or Grafana</td><td>Their address isn't in <code>STAFF_NETWORKS</code>; add it and <code>docker compose up -d</code> in <code>VM_Hardening/reverse-proxy-waf</code>.</td></tr>
+<tr><td>A normal request gets 403 from Coraza (with <code>WAF_ENGINE=On</code>)</td><td>A false positive; the rule id is in <code>docker compose logs waf-proxy</code>. Go back to <code>DetectionOnly</code>, then exclude that rule for that site.</td></tr>
+<tr><td>node-exporter target down on a Windows/Mac PC</td><td>Docker Desktop: start monitoring with <code>-f ..\dev\observability.dev.yml</code> (VM_Hardening <code>dev</code> branch).</td></tr>
+<tr><td>Grafana: no data sources, or "No data" on container dashboards</td><td>See VM_Hardening <code>observability/README.md</code>: folder permissions on <code>grafana/provisioning</code>, cAdvisor version.</td></tr>
+<tr><td>Browser warns about the certificate on <code>*.kmch.localhost</code></td><td>Dev only: trust Caddy's local CA (section 3).</td></tr>
+<tr><td>Port already in use (dev)</td><td>Change the <code>*_HOST_PORT</code> values in that repo's <code>.env</code>.</td></tr>
+<tr><td>Windows: Python crashes on Thai text</td><td>Set <code>PYTHONIOENCODING=utf-8</code> before the Metabase scripts.</td></tr>
+</table>
+
+<h2 id="upkeep">18. Keeping this runbook current</h2>
+<p>This page is the one operations guide for all nine repos (the eight on GitHub and VM_Hardening). Every repo's <code>CLAUDE.md</code> and <code>AGENTS.md</code> tells AI assistants (and people) the rule:</p>
+<div class="okbox"><b>Rule:</b> a change that affects how the stack is run updates this runbook in the same piece of work, and the "Last updated" date at the top. That means any change to: commands or start order; ports, domains or networks; services in a compose file; settings in a <code>.env.example</code>; accounts or permissions; the schedule; backups; Caddy / HTTPS; branch rules; release steps; or a new known issue. For a change in another repo, open the matching change to <code>kmch-bi/docs/runbook.html</code> too.</div>
+<p>kmch-bi's CI enforces it for kmch-bi itself: a push or pull request that changes <code>docker-compose.yml</code>, <code>.env.example</code> or <code>seaweedfs_s3_config.json.example</code> without changing this page fails, unless the commit message says <code>[runbook: no change]</code>.</p>
+
+</main>
+</div>
+</body>
+</html>
