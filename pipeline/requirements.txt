@@ -2,7 +2,7 @@ pymysql==1.1.1
 openpyxl==3.1.5
 requests==2.34.2
 boto3==1.34.144
-pdfplumber==0.11.4
+pdfplumber==0.11.11
 xlrd==1.2.0
 beautifulsoup4==4.12.3
 shapely==2.0.6
