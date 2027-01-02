@@ -73,7 +73,7 @@
 <table>
 <tr><th>Part</th><th>Repo (branch <code>main</code> = production)</th><th>What it does</th><th>Containers</th></tr>
 <tr><td>Warehouse</td><td><a href="https://github.com/Panoppar/kmch-bi">kmch-bi</a></td><td>MySQL warehouse (bronze / silver / gold), landing zone (SeaweedFS, S3), ELT pipeline for the public and hospital domains, Metabase (22 public + 4 hospital dashboards)</td><td><code>kmch-bi-warehouse-db</code>, <code>kmch-bi-landing-zone</code>, <code>kmch-bi-metabase</code>, <code>elt-runner</code> (run on demand)</td></tr>
-<tr><td>Front door</td><td>VM_Hardening, <code>reverse-proxy-waf/</code> (local repo, not on GitHub yet)</td><td>Caddy + Coraza WAF (OWASP CRS) + rate limit in front of every web app, one subdomain each; certificates from Let's Encrypt (dev: Caddy's local CA)</td><td><code>waf-proxy</code></td></tr>
+<tr><td>Front door</td><td><a href="https://github.com/Panoppar/VM_Hardening">VM_Hardening</a> (private), <code>reverse-proxy-waf/</code></td><td>Caddy + Coraza WAF (OWASP CRS) + rate limit in front of every web app, one subdomain each; certificates from Let's Encrypt (dev: Caddy's local CA)</td><td><code>waf-proxy</code></td></tr>
 <tr><td>Monitoring</td><td>VM_Hardening, <code>observability/</code></td><td>Prometheus (server, container and Caddy metrics), Loki + Alloy (container logs, server logs, Caddy access log), Grafana</td><td><code>prometheus</code>, <code>node-exporter</code>, <code>cadvisor</code>, <code>loki</code>, <code>alloy</code>, <code>grafana</code></td></tr>
 <tr><td>Server hardening</td><td>VM_Hardening, <code>vm-baseline-hardening.sh</code>, <code>phase2-hardening/</code></td><td>Firewall, SSH, log retention (CCA §26 / PDPA), Timeshift snapshots before and after changes</td><td>none (run once per VM)</td></tr>
 <tr><td>Upload page</td><td><a href="https://github.com/Panoppar/kmch-admin">kmch-admin</a></td><td>Staff sign in and upload csvdyn's output pairs into the landing zone</td><td><code>kmch-admin</code></td></tr>
@@ -205,7 +205,7 @@ git clone https://github.com/Panoppar/ML
 git clone https://github.com/Panoppar/kmch-screening-backend
 git clone https://github.com/Panoppar/kmch-screening-db
 git clone https://github.com/Panoppar/kmch-screening-frontend
-# VM_Hardening has no GitHub remote yet: copy its main branch here as /opt/kmch/VM_Hardening</code></pre>
+git clone https://github.com/Panoppar/VM_Hardening   # private: needs a GitHub login or deploy key</code></pre>
 csvdyn is not needed on the server (it runs on staff PCs); the engine comes from its tag.</li>
 </ol>
 <p>Sizing: the configured limits are warehouse-db 1 GB, elt-runner 1.5 GB, landing zone 512 MB, Metabase 1 GB, ml-runner 1 GB, kmch-admin 384 MB, Caddy 256 MB, plus the screening MySQL, API and app, plus monitoring (measured on the dev PC: Grafana ~500 MB, cAdvisor ~250 MB, Prometheus ~170 MB, Alloy ~120 MB, Loki ~70 MB). elt-runner and ml-runner only run during their jobs and never at the same time (section 13). Plan 4 vCPU / 8 GB and watch memory in the first weeks (<code>docker stats</code>, or Grafana).</p>

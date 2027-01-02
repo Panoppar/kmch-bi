@@ -47,8 +47,6 @@ loaded into the warehouse. It runs on the same machine for demos
 - Monitoring: VM_Hardening's `observability` (Prometheus, Loki/Alloy,
   Grafana) runs on the dev PC. To do on the server: start it first, add the
   ufw rule for node-exporter, change the Grafana admin password.
-- VM_Hardening has no GitHub remote: put it on GitHub (private) so the server
-  can clone it and the runbook can link to it.
 - Backups: the script and restore steps are in the runbook (section 14), not
   yet installed or tested: mysqldump of bronze/silver/gold/metabase_app and the
   screening DB, plus the landing-zone, kmch-admin and Caddy volumes, 14 days

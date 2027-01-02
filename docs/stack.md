@@ -6,8 +6,8 @@ app and data warehouse. All use `main` as their default branch.
 How to run all of it, in development and in production (HTTPS with Caddy and
 Let's Encrypt, monitoring, schedule, backups): the [runbook](runbook.html).
 
-The front door and monitoring come from **VM_Hardening** (local repo, not on
-GitHub yet): `reverse-proxy-waf/` is Caddy + Coraza WAF with one subdomain per
+The front door and monitoring come from
+[**VM_Hardening**](https://github.com/Panoppar/VM_Hardening) (private repo): `reverse-proxy-waf/` is Caddy + Coraza WAF with one subdomain per
 app (screening app, API, Metabase, kmch-admin, Grafana), and `observability/` is
 Prometheus, Loki/Alloy and Grafana. It also holds the VM hardening scripts.
 
@@ -112,8 +112,10 @@ csvdyn's `main` moves.
 
 ## Security settings
 
-Every repository has GitHub secret scanning, push protection, and Dependabot
-alerts and security updates turned on. Secrets live in each repo's `.env`,
+Every repository has Dependabot alerts and security updates turned on, and the
+eight public ones also have GitHub secret scanning and push protection
+(GitHub doesn't offer those for the private VM_Hardening on this plan, so
+check it for secrets by hand before each push). Secrets live in each repo's `.env`,
 which is never committed; every `.env.example` leaves passwords blank.
 
 The landing zone has two logins (kmch-bi's `seaweedfs_s3_config.json`):
