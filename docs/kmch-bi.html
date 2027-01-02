@@ -75,23 +75,22 @@
   <li>Both domains are incremental: Bronze loads only files not in <code>bronze.load_log</code>; every Silver/Gold step is gated on its inputs and writes only the difference (section 4).</li>
   <li>The stack is clinical-dwh's: same services, limits and sizing (2 vCPU / 4 GB host), same container names, network name and DB accounts, so kmch-ml keeps working against it (section 9). Its full reference stays in <a href="clinical-dwh.html">clinical-dwh.html</a>.</li>
   <li>The csvdyn upload page was <b>not</b> moved over. It was rebuilt as a separate app, <a href="https://github.com/Panoppar/kmch-admin">kmch-admin</a>: staff sign in, drop csvdyn's output, each file pair goes into the card of its report, and an upload only lands it in <code>hospital/incoming/</code> for the next or a manual pipeline run. <code>land_hospital_file.py</code> stays for bulk loads and the cutover; both write the same keys, so a file landed by one is "already landed" for the other.</li>
-  <li>csvdyn is a git submodule at <code>vendor/csvdyn</code>, for its rules (<code>config/rules.yaml</code>), hash checks and mock data. Since 2027-01-02 csvdyn holds only the desktop transform app (its web platform is kept at the tag <code>data-platform-final</code>); the three reference tables kmch-bi loaded from that platform (506 diseases, dangerous diseases, ICD-10) are copied, unchanged, into <code>sql/hospital/seeds/</code>. The public domain's source repository was not changed.</li>
+  <li>csvdyn is a git submodule at <code>vendor/csvdyn</code>, for its rules (<code>config/rules.yaml</code>) and hash checks (on the <code>dev</code> branch it points at csvdyn's <code>dev</code> branch, which adds the mock data). Since 2027-01-02 csvdyn holds only the desktop transform app (its web platform is kept at the tag <code>data-platform-final</code>); the three reference tables kmch-bi loaded from that platform (506 diseases, dangerous diseases, ICD-10) are copied, unchanged, into <code>sql/hospital/seeds/</code>. The public domain's source repository was not changed.</li>
 </ul>
 
 <h2 id="layout">2. What came from where</h2>
 <table>
 <tr><th>Path</th><th>From</th><th>Notes</th></tr>
-<tr><td><code>docker-compose.yml</code>, <code>.env.example</code></td><td>clinical-dwh</td><td>Project name <code>kmch-bi</code>; csvdyn mounted into elt-runner; network name pinned to <code>clinical-dwh_cdw-net</code>. Stop the old clinical-dwh stack first: the names clash.</td></tr>
+<tr><td><code>docker-compose.yml</code>, <code>.env.example</code></td><td>clinical-dwh</td><td>Project name <code>kmch-bi</code>; csvdyn mounted into elt-runner; containers <code>kmch-bi-*</code> on the network <code>kmch-bi-net</code>, which kmch-admin and kmch-ml join by name.</td></tr>
 <tr><td><code>pipeline/*.py</code> (public)</td><td>clinical-dwh</td><td>Unchanged. <code>run_pipeline.py</code> gained <code>--domain all|public|hospital</code>.</td></tr>
 <tr><td><code>pipeline/hospital_pipeline.py</code></td><td>new</td><td>Hospital domain, on clinical-dwh's <code>incremental.py</code>.</td></tr>
 <tr><td><code>pipeline/land_hospital_file.py</code></td><td>new</td><td>Puts csvdyn output into the landing zone from the command line (bulk loads, cutover). Staff use kmch-admin.</td></tr>
-<tr><td><code>pipeline/export_csvdyn_uploads.py</code></td><td>new</td><td>Cutover: copies the files csvdyn's upload page stored.</td></tr>
 <tr><td><code>sql/{bronze,silver,gold}/</code></td><td>clinical-dwh</td><td>Unchanged, except the kmch-ml table grants moved to <code>sql/gold/20_grant_ml_writeback.sql</code> (section 9).</td></tr>
 <tr><td><code>sql/hospital/{silver,gold}/</code></td><td>csvdyn</td><td>csvdyn's SQL split into DDL (<code>IF NOT EXISTS</code>) and a builder below <code>-- @build</code>. <code>gold.dim_date</code> → <code>gold.dim_day</code>.</td></tr>
 <tr><td><code>metabase/*.py</code></td><td>clinical-dwh</td><td>Ids looked up by name (<code>metabase/_ids.py</code>); run in order by <code>build_public_dashboards.py</code>.</td></tr>
 <tr><td><code>metabase/hospital/setup_metabase.py</code></td><td>csvdyn</td><td>Limited to its own collection; Metabase 0.50 filter format.</td></tr>
 <tr><td><code>metabase/verify_cards.py</code></td><td>new</td><td>Runs every card as its dashboard does and reports errors and empty results.</td></tr>
-<tr><td><code>tools/load_mock_hospital_data.py</code></td><td>csvdyn</td><td>Mock data; refuses to run when <code>.env</code> says <code>ENVIRONMENT=production</code>.</td></tr>
+<tr><td><code>tools/load_mock_hospital_data.py</code> (dev branch only)</td><td>csvdyn</td><td>Mock data; refuses to run when <code>.env</code> says <code>ENVIRONMENT=production</code>.</td></tr>
 </table>
 
 <h3>Table names</h3>
@@ -139,7 +138,7 @@ hospital/incoming/&lt;rule&gt;/&lt;stem&gt;__&lt;YYYYMMDD&gt;_&lt;sha8&gt;.manif
 <p>One Metabase (clinical-dwh's v0.50.19, app database <code>metabase_app</code> on the warehouse MySQL, Java heap 600 MB), one <code>gold</code> connection as <code>metabase_ro</code>.</p>
 <table>
 <tr><th>Collection</th><th>Built by</th><th>Dashboards</th><th>Re-run</th></tr>
-<tr><td>แดชบอร์ดกลุ่มลูกค้าโรงพยาบาล (Segmentation)</td><td><code>metabase/build_public_dashboards.py</code></td><td>22 public dashboards (clinical-dwh)</td><td>Not idempotent: archive the collection first</td></tr>
+<tr><td>แดชบอร์ดกลุ่มลูกค้าโรงพยาบาล (Segmentation)</td><td><code>metabase/build_public_dashboards.py</code></td><td>22 public dashboards (clinical-dwh)</td><td>Safe to re-run: clears its own collection, then rebuilds</td></tr>
 <tr><td>โรงพยาบาล (Hospital)</td><td><code>metabase/hospital/setup_metabase.py</code></td><td>Dashboard OPD, IPD Dashboard, รายงานรายเดือน, เฝ้าระวังโรคติดต่อ (csvdyn)</td><td>Deletes and rebuilds <b>only this collection</b></td></tr>
 </table>
 <div class="note">As before: the hospital script rebuilds its dashboards from code, so save any change made to them in the Metabase UI into the script first. The public scripts are not re-run in normal operation.</div>
@@ -178,7 +177,7 @@ docker compose run --rm --no-deps --entrypoint python elt-runner -c "import run_
 <pre><code>set MB_URL=http://localhost:3000
 set MB_EMAIL=...   &amp; set MB_PASSWORD=...
 python metabase\hospital\setup_metabase.py      # hospital dashboards (on a new Metabase it also does first-run setup)
-python metabase\build_public_dashboards.py      # only on a Metabase without the 22 public dashboards
+python metabase\build_public_dashboards.py      # 22 public dashboards; clears and rebuilds its own collection
 python metabase\verify_cards.py                 # every card, as its dashboard runs it</code></pre>
 <p><code>setup_metabase.py</code> creates the view-only account <code>staff@kmch-bi.local</code>; set or change its password under Admin → People.</p>
 <h3>Everything on one machine (local demo)</h3>
@@ -195,9 +194,15 @@ python metabase\verify_cards.py                 # every card, as its dashboard r
 </table>
 <p>Logins are not written here. Screening data (screenings, survey answers) is not loaded into the warehouse yet.</p>
 
+<h2 id="branches">Branches: main is production, dev has the demo tools</h2>
+<ul>
+  <li><code>main</code> is deployment-ready: no mock loader, no tests that write into a live warehouse, no default passwords in <code>.env.example</code>. CI builds a throwaway warehouse, runs the hospital pipeline twice and fails if the second run changes anything; it also fails if dev-only files reach <code>main</code>.</li>
+  <li><code>dev</code> is <code>main</code> plus <code>tools/load_mock_hospital_data.py</code> (the demo data), <code>pipeline/test_incremental_pipeline.py</code> (writes test rows into the live HDC tables, then removes them) and the csvdyn submodule on csvdyn's <code>dev</code> branch. See <code>dev/README.md</code> there.</li>
+  <li>Work goes to <code>main</code> (feature branch, pull request); <code>main</code> is merged into <code>dev</code>, never the other way.</li>
+</ul>
 <h2 id="cutover">7. Cutover from the old stacks</h2>
 <p>Nothing below changes or deletes anything belonging to clinical-dwh or csvdyn; their volumes stay as a fallback.</p>
-<div class="note"><b>Status, 2026-12-31.</b> Steps 1–4, 6 and 7 are done on the KMCH machine: clinical-dwh's volumes were copied (the landing zone checked file by file), its containers and network were removed and its volumes kept. Step 5 is <b>not</b> done: the hospital domain holds csvdyn's <b>mock data</b> for demos instead (section 8). Remove it before loading real files (<a href="../TODO.md">TODO.md</a>).</div>
+<div class="note"><b>Status, 2026-12-31.</b> Steps 1–4, 6 and 7 are done on the KMCH machine: clinical-dwh's volumes were copied (the landing zone checked file by file), its containers and network were removed and its volumes kept. Step 5 was <b>skipped</b> (2027-01-02): csvdyn's old uploads were test data, so nothing was carried over, and its export script was removed. The hospital domain holds csvdyn's <b>mock data</b> for demos (section 8); remove it before loading real files (<a href="../TODO.md">TODO.md</a>).</div>
 <ol>
   <li><b>Config.</b> Copy <code>clinical-dwh\.env</code> and <code>clinical-dwh\seaweedfs_s3_config.json</code> into kmch-bi and add <code>ENVIRONMENT=production</code>. Copy <code>clinical-dwh\external-inputs\dds_health_region\</code> too (gitignored).</li>
   <li><b>Stop clinical-dwh</b> (not <code>down -v</code>): <code>cd ..\clinical-dwh; docker compose stop</code>.</li>
@@ -207,15 +212,7 @@ docker volume create kmch-bi_landing_zone_data
 docker run --rm -v clinical-dwh_warehouse_db_data:/from:ro -v kmch-bi_warehouse_db_data:/to alpine cp -a /from/. /to/
 docker run --rm -v clinical-dwh_landing_zone_data:/from:ro -v kmch-bi_landing_zone_data:/to alpine cp -a /from/. /to/</code></pre></li>
   <li><b>Start kmch-bi</b> and run the public domain once: <code>docker compose up -d warehouse-db landing-zone metabase</code>, then <code>docker compose run --rm elt-runner python run_pipeline.py --domain public</code>. It should skip almost everything; it also applies the kmch-ml grants.</li>
-  <li><b>Hospital data, rebuilt from csvdyn's uploads.</b> csvdyn's file store lives in its old web platform, which csvdyn no longer has on <code>main</code>. Check that commit out in a separate folder (tag <code>data-platform-final</code>, commit <code>e96113f</code>), give it csvdyn's existing <code>data_platform\.env</code>, and start only the file store; its compose project name is fixed, so it opens the same data volume (host ports are not needed):
-<pre><code>git -C ..\csvdyn worktree add ..\csvdyn-platform e96113f
-copy ..\csvdyn\data_platform\.env ..\csvdyn-platform\data_platform\.env
-cd ..\csvdyn-platform\data_platform; docker compose up -d seaweedfs; cd ..\..\kmch-bi</code></pre>
-Then export, land, load:
-<pre><code>docker compose run --rm --no-deps --network csvdyn-platform_default -v "%CD%\csvdyn_export:/out" -e SRC_ACCESS_KEY=&lt;SEAWEEDFS_PIPELINE_ACCESS_KEY&gt; -e SRC_SECRET_KEY=&lt;SEAWEEDFS_PIPELINE_SECRET_KEY&gt; --entrypoint python elt-runner export_csvdyn_uploads.py --endpoint http://seaweedfs:8333 --bucket csvdyn-uploads /out
-docker compose run --rm -v "%CD%\csvdyn_export:/in:ro" --entrypoint sh elt-runner -c "python land_hospital_file.py /in/*.processed.csv"
-docker compose run --rm elt-runner python run_pipeline.py --domain hospital</code></pre>
-  Then stop the file store (<code>docker compose stop</code> in <code>..\csvdyn-platform\data_platform</code>) and remove the folder (<code>git -C ..\csvdyn worktree remove ..\csvdyn-platform</code>; the data volume stays).</li>
+  <li><b>Hospital data.</b> Skipped: csvdyn's old uploads were test data. Real hospital files arrive through kmch-admin (or <code>land_hospital_file.py</code>) and load with <code>docker compose run --rm elt-runner python run_pipeline.py --domain hospital</code>.</li>
   <li><b>Dashboards.</b> <code>python metabase\hospital\setup_metabase.py</code> (adds the Hospital collection next to the existing public dashboards), then <code>python metabase\verify_cards.py</code>.</li>
   <li><b>ML.</b> Run kmch-ml as usual and check it writes its three tables (section 9).</li>
 </ol>
@@ -251,7 +248,7 @@ docker compose run --rm elt-runner python run_pipeline.py --domain hospital</cod
 
 <h2 id="issues">9. Known issues</h2>
 <ul>
-  <li><b>kmch-ml, checked at aad0ece without changes:</b> its compose file joins <code>clinical-dwh_cdw-net</code> and logs in as <code>kmch_ml_rw</code>, both kept here, and it read all its gold inputs from kmch-bi (dim_area 312, adjacency 890, LQ 2,622 rows …) and built the community labels. On the KMCH machine it ran to the end (section 8). On the cloud test machine, where DOPA could not be downloaded (<code>pop_ref: 0 rows</code>), it stopped in AUCC-R1 (<code>np.log</code> on an empty density column) and wrote nothing: run it only after a public run that loaded DOPA.</li>
+  <li><b>kmch-ml, checked at aad0ece without changes:</b> its compose file joined the old warehouse's network and logs in as <code>kmch_ml_rw</code>, both kept here at the time (the network is now <code>kmch-bi-net</code>), and it read all its gold inputs from kmch-bi (dim_area 312, adjacency 890, LQ 2,622 rows …) and built the community labels. On the KMCH machine it ran to the end (section 8). On the cloud test machine, where DOPA could not be downloaded (<code>pop_ref: 0 rows</code>), it stopped in AUCC-R1 (<code>np.log</code> on an empty density column) and wrote nothing: run it only after a public run that loaded DOPA.</li>
   <li><b>Database passwords come from <code>.env</code>.</b> clinical-dwh wrote the five service-account passwords into <code>sql/00_init_schemas_and_grants.sql</code>; this repository is public, so the file now has <code>'@DWH_…_PASSWORD@'</code> placeholders that <code>sql/00_init_schemas_and_grants.sh</code> fills from <code>.env</code> on the first boot of an empty volume (a missing one stops the boot). Existing databases keep their passwords: to change one, run <code>ALTER USER</code> and update <code>.env</code>. If your live clinical-dwh still uses the old <code>ChangeMe_…</code> values, change them, because those were in clinical-dwh's repository.</li>
   <li><b>Fixed: clinical-dwh could not start on a brand-new database volume.</b> Its init script granted INSERT on the three ML tables before they existed (<code>ERROR 1146</code>), which aborted the script. The grants now run in the pipeline after the tables are created (<code>sql/gold/20_grant_ml_writeback.sql</code>). Existing volumes were never affected.</li>
   <li>A cold public run stops at Silver if DOE returns nothing, and every Gold step after it is skipped (clinical-dwh behaviour, unchanged).</li>

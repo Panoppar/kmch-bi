@@ -9,7 +9,7 @@ app and data warehouse. All use `main` as their default branch.
 Patients (LINE)                         Staff PC                       Government sources
      │                                      │                          (DOE, DOPA, HDC, NSO,
      ▼                                      ▼                           BMA, DDS, DIW, OSRM)
-KMCH-Screening-PoC ──▶ kmch-screening-   csvdyn (desktop,                   │
+screening-frontend ──▶ kmch-screening-   csvdyn (desktop,                   │
   patient app,          backend (API)     de-identifies CSV)                │
   satisfaction survey      │  ▲               │                             │
                            │  └ kmch-screening-engine (scoring,            │
@@ -30,7 +30,7 @@ Screening data (screenings, survey answers) is not loaded into the warehouse yet
 
 | Repo | What | Start here |
 |---|---|---|
-| [KMCH-Screening-PoC](https://github.com/Panoppar/KMCH-Screening-PoC) | Patient screening app (LINE LIFF) and satisfaction survey (React + Vite) | README |
+| [kmch-screening-frontend](https://github.com/Panoppar/kmch-screening-frontend) | Patient screening app (LINE LIFF) and satisfaction survey (React + Vite) | README |
 | [kmch-screening-backend](https://github.com/Panoppar/kmch-screening-backend) | Screening API (Express + TypeScript); its compose file starts the whole screening stack for local testing | README, `docker-compose.yml` |
 | [kmch-screening-db](https://github.com/Panoppar/kmch-screening-db) | Screening MySQL schema (golang-migrate) | README, `migrations/` |
 | [kmch-screening-engine](https://github.com/Panoppar/kmch-screening-engine) | Scoring engine, rule data and shared types, used by the app and the API as a sibling package | README |
@@ -48,7 +48,7 @@ Check out all eight as sibling folders (the frontend in a folder named
 |---|---|---|
 | 1 | `kmch-bi` | `docker compose up -d warehouse-db landing-zone metabase` |
 | 2 | `kmch-admin` | `docker compose up -d --build` |
-| 3 | `kmch-screening-backend` | `docker compose up -d --build` (database, migrations, API, app) |
+| 3 | `kmch-screening-backend` | `docker compose up -d --build` (database, migrations, API, app; production settings from `.env`). For a local demo use the `dev` branch's `docker compose -f docker-compose.dev.yml up -d --build` |
 | 4 | `kmch-bi` | `docker compose run --rm elt-runner` (pipeline, both domains) |
 | 5 | `ML` | `docker compose run --rm ml-runner` (after a public run) |
 
@@ -64,8 +64,31 @@ Ports (all on localhost):
 | 3308 | Warehouse MySQL |
 | 8333 / 8888 | Landing zone S3 / file browser |
 
-The screening stack's local compose file skips LINE login and uses fixed test
-passwords: for local testing only.
+The screening backend refuses to start in production with the LINE-login
+bypass, a placeholder secret or an open CORS setting. The demo stack that skips
+LINE login lives only on the backend's `dev` branch.
+
+## Branches: main is production, dev is for development
+
+Every repository follows the same rule:
+
+- `main` is deployment-ready. No mock data, demo accounts, dev bypasses or
+  secrets. Each repo's CI fails if dev-only files (`dev/`, mock data) reach
+  `main`.
+- `dev` is `main` plus development material, kept under `dev/` with a
+  `dev/README.md` saying what it is for: mock data (csvdyn), the mock hospital
+  loader (kmch-bi), the demo compose stack (kmch-screening-backend), the mock
+  API (frontend), dev database settings (kmch-screening-db), scratch scripts
+  (ML).
+- New work goes to `main` through a feature branch and pull request. `main` is
+  then merged into `dev`; never merge `dev` into `main`.
+- Tests and their small synthetic fixtures stay on `main`; they never ship in a
+  build.
+
+csvdyn's `config/rules.yaml` is the only copy of the report rules. kmch-bi and
+kmch-admin both pin csvdyn as a `vendor/csvdyn` submodule at the same commit
+(kmch-admin's CI checks this), and Dependabot opens a pull request in both when
+csvdyn's `main` moves.
 
 ## Schedule (recommended)
 
@@ -80,4 +103,9 @@ passwords: for local testing only.
 
 Every repository has GitHub secret scanning, push protection, and Dependabot
 alerts and security updates turned on. Secrets live in each repo's `.env`,
-which is never committed.
+which is never committed; every `.env.example` leaves passwords blank.
+
+The landing zone has two logins (kmch-bi's `seaweedfs_s3_config.json`):
+`dwh_landing` for the pipeline (full access), and `kmch_admin` for the upload
+page, which may list the bucket and write only under `hospital/incoming/`; it
+cannot read files or touch the public reports.

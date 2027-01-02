@@ -1,0 +1,51 @@
+# Incremental check: on a fresh warehouse, the hospital pipeline's second run
+# must change nothing (no new files, no seed reload, +0 ~0 -0 everywhere).
+name: ci
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+jobs:
+  hospital-runs-twice:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - name: Throwaway .env and landing-zone keys
+        run: |
+          cp .env.example .env
+          for v in DWH_DB_PASSWORD DWH_DB_ROOT_PASSWORD DWH_METABASE_RO_PASSWORD DWH_KMCH_ML_RO_PASSWORD \
+                   DWH_KMCH_ML_RW_PASSWORD DWH_METABASE_APP_PASSWORD LANDING_SECRET_KEY; do
+            sed -i "s/^$v=.*/$v=ci$(openssl rand -hex 12)/" .env
+          done
+          key=$(grep '^LANDING_ACCESS_KEY=' .env | cut -d= -f2)
+          secret=$(grep '^LANDING_SECRET_KEY=' .env | cut -d= -f2)
+          jq --arg k "$key" --arg s "$secret" \
+            '.identities[0].credentials[0].accessKey=$k | .identities[0].credentials[0].secretKey=$s' \
+            seaweedfs_s3_config.json.example > seaweedfs_s3_config.json
+      - run: docker compose up -d --wait warehouse-db landing-zone
+      - run: docker compose build elt-runner
+      - name: first run (cold)
+        run: docker compose run --rm elt-runner python run_pipeline.py --domain hospital 2>&1 | tee run1.log
+      - name: second run
+        run: docker compose run --rm elt-runner python run_pipeline.py --domain hospital 2>&1 | tee run2.log
+      - name: second run changed nothing
+        run: |
+          grep -q "completed successfully" run1.log && grep -q "completed successfully" run2.log
+          grep -qE "seed .* loaded$" run1.log   # the cold run did load the seeds
+          if grep -nE "seed .* loaded$|\] [1-9][0-9]* new file|[+~-][1-9][0-9]* (inserted|updated|deleted)" run2.log; then
+            echo "::error::the second hospital run changed data"; exit 1
+          fi
+  main-stays-deployment-ready:
+    if: github.ref == 'refs/heads/main' || github.base_ref == 'main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          bad=0
+          for p in dev tools/load_mock_hospital_data.py pipeline/test_incremental_pipeline.py; do
+            [ -e "$p" ] && { echo "::error::$p is dev-branch only"; bad=1; }
+          done
+          if grep -nE "^(DWH_[A-Z_]*PASSWORD|LANDING_SECRET_KEY)=." .env.example; then echo "::error::no default passwords on main"; bad=1; fi
+          exit $bad

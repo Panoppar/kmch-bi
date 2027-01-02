@@ -14,17 +14,17 @@ Since 2026-12-31 the KMCH machine's hospital domain holds csvdyn's mock data
 - the demo passwords (Metabase admin and `staff@kmch-bi.local`), which were
   shared in a chat: change them under Admin -> People, and the admin one in `.env`.
 
-Then do cutover step 5 (rebuild from csvdyn's uploads) in docs/kmch-bi.html.
+Cutover step 5 (csvdyn's old uploads) was skipped: they were test data.
 
 ## Upload page: done in kmch-admin
 
 Rebuilt as a separate app, https://github.com/Panoppar/kmch-admin (staff
-username/password, one card per report, lands files only). Still open there:
+username/password, one card per report, lands files only). It has its own
+landing-zone login, `kmch_admin` (list the bucket, write only under
+`hospital/incoming/`, no read; done 2027-01-02). Still open there:
 
 - HTTPS in front of it before anyone uses it from another PC (it is bound to
   127.0.0.1:8091), with `COOKIE_SECURE=true`.
-- A SeaweedFS identity for it with only Write and List on the bucket, instead
-  of kmch-bi's `LANDING_*` account.
 - Hospital SSO/AD instead of local accounts, if wanted later.
 - Run the hospital pipeline on a schedule (e.g. every 15 min) so uploads show
   up without a manual run.
@@ -72,6 +72,3 @@ service) and MySQL binary log retention (3 days).
 - Hospital tables in gold hold hashed patient/visit ids at row level. Limit
   the Hospital collection to hospital staff with Metabase collection
   permissions if catchment-only viewers use this Metabase.
-- `metabase/build_public_dashboards.py` is not idempotent (clinical-dwh's
-  scripts create cards every run). Run it only on a Metabase without the
-  public dashboards, or archive that collection first.

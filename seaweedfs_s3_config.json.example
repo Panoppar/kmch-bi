@@ -15,6 +15,19 @@
         "Tagging",
         "Admin"
       ]
+    },
+    {
+      "name": "kmch_admin",
+      "credentials": [
+        {
+          "accessKey": "kmch_admin",
+          "secretKey": "<random secret, also kmch-admin's LANDING_SECRET_KEY>"
+        }
+      ],
+      "actions": [
+        "List:landing-zone",
+        "Write:landing-zone/hospital/incoming/*"
+      ]
     }
   ]
 }

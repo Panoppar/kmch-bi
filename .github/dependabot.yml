@@ -1,0 +1,16 @@
+# csvdyn's rules.yaml lives in csvdyn; this opens a pull request when csvdyn's main moves.
+# Merge it together with the same bump in kmch-admin (its CI checks both pin one commit).
+version: 2
+updates:
+  - package-ecosystem: gitsubmodule
+    directory: /
+    schedule:
+      interval: daily
+  - package-ecosystem: pip
+    directory: /pipeline
+    schedule:
+      interval: weekly
+  - package-ecosystem: pip
+    directory: /metabase
+    schedule:
+      interval: weekly
