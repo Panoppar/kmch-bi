@@ -1,5 +1,9 @@
 # kmch-bi
 
+<!-- kmch-stack:start -->
+> Part of the **KMCH stack**. How the repos fit together: [stack overview](https://github.com/Panoppar/kmch-bi/blob/main/docs/stack.md). Related repos are listed at the end of this page.
+<!-- kmch-stack:end -->
+
 One Docker-based, incremental Bronze → Silver → Gold warehouse with Metabase,
 merged from two projects:
 
@@ -34,3 +38,20 @@ docker compose run --rm elt-runner   # both domains
 Status (2026-12-31): running on the KMCH machine on clinical-dwh's copied
 data, with csvdyn's mock data in the hospital domain for demos (remove it
 before real use, see TODO.md). 225 card runs, 0 errors.
+
+<!-- kmch-stack-repos:start -->
+## Related repositories
+
+Part of the KMCH stack; see the [stack overview](https://github.com/Panoppar/kmch-bi/blob/main/docs/stack.md) for how they fit together, ports and the order to start them in.
+
+| Repo | What |
+|---|---|
+| [KMCH-Screening-PoC](https://github.com/Panoppar/KMCH-Screening-PoC) | Patient screening app (LINE LIFF) and satisfaction survey |
+| [kmch-screening-backend](https://github.com/Panoppar/kmch-screening-backend) | Screening API |
+| [kmch-screening-db](https://github.com/Panoppar/kmch-screening-db) | Screening database migrations (golang-migrate) |
+| [kmch-screening-engine](https://github.com/Panoppar/kmch-screening-engine) | Shared scoring engine and types for the app and the API |
+| [csvdyn](https://github.com/Panoppar/csvdyn) | Desktop app that de-identifies hospital CSV exports on the staff PC |
+| [kmch-admin](https://github.com/Panoppar/kmch-admin) | Staff upload page: lands csvdyn output in the warehouse |
+| [kmch-bi](https://github.com/Panoppar/kmch-bi) (this repo) | Data warehouse (bronze/silver/gold), pipeline and Metabase dashboards |
+| [ML](https://github.com/Panoppar/ML) | Area clustering and priority models on the warehouse |
+<!-- kmch-stack-repos:end -->
