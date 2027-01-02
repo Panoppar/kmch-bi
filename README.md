@@ -6,13 +6,14 @@ merged from two projects:
 | Domain | From | What |
 |---|---|---|
 | public | [clinical-dwh](https://github.com/Panoppar/clinical-dwh) @ 4fedc6c | Thai government data for KMCH catchment planning; feeds kmch-ml |
-| hospital | [csvdyn](https://github.com/Panoppar/csvdyn) @ e96113f | de-identified hospital reports (csvdyn desktop app output) |
+| hospital | [csvdyn](https://github.com/Panoppar/csvdyn) (submodule) | de-identified hospital reports (csvdyn desktop app output) |
 
 Hospital files reach the landing zone through the staff upload page,
 [kmch-admin](https://github.com/Panoppar/kmch-admin), a separate app.
 
-Both old repositories are left as they were. csvdyn is pinned here as a git
-submodule (`vendor/csvdyn`) for its rules, hash checks and reference seeds.
+csvdyn is a git submodule (`vendor/csvdyn`) for its rules, hash checks and
+mock data; it now holds only the desktop app. The reference tables that came
+from its old web platform are in `sql/hospital/seeds/`.
 
 Documentation: **[docs/kmch-bi.html](docs/kmch-bi.html)** (merge design,
 hospital domain, runbook, cutover, verification, local demo ports). The public domain's own reference is kept

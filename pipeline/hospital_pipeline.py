@@ -58,7 +58,8 @@ from csvdyn.config import load_ruleset  # noqa: E402
 from csvdyn.hashing import SHA256_HEX_LEN, is_valid_hex_string_or_empty  # noqa: E402
 
 SQL_DIR = Path(__file__).parent / "sql" / "hospital"
-SEED_DIR = VENDOR / "data_platform" / "pipeline" / "sql" / "gold"
+# copied from csvdyn data_platform/pipeline/sql/gold (tag data-platform-final), byte for byte
+SEED_DIR = SQL_DIR / "seeds"
 SEED_FILES = ["03_dim_disease_506.sql", "04_dim_dangerous_disease.sql", "19_dim_icd10.sql"]
 PREFIX = "hospital/incoming/"
 
@@ -360,8 +361,8 @@ def _seed_signature_sql(seed: str) -> str:
 
 
 def _load_seeds() -> None:
-    """ICD-10 / 506 / dangerous-disease reference tables, straight from
-    vendor/csvdyn. Reloaded (TRUNCATE + INSERT, as written) only when the
+    """ICD-10 / 506 / dangerous-disease reference tables, from
+    sql/hospital/seeds. Reloaded (TRUNCATE + INSERT, as written) only when the
     file's sha256 changes; the hash is also the signature dim_diagnosis reads."""
     conn = inc.connect("gold")
     try:

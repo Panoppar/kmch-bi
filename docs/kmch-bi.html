@@ -75,7 +75,7 @@
   <li>Both domains are incremental: Bronze loads only files not in <code>bronze.load_log</code>; every Silver/Gold step is gated on its inputs and writes only the difference (section 4).</li>
   <li>The stack is clinical-dwh's: same services, limits and sizing (2 vCPU / 4 GB host), same container names, network name and DB accounts, so kmch-ml keeps working against it (section 9). Its full reference stays in <a href="clinical-dwh.html">clinical-dwh.html</a>.</li>
   <li>The csvdyn upload page was <b>not</b> moved over. It was rebuilt as a separate app, <a href="https://github.com/Panoppar/kmch-admin">kmch-admin</a>: staff sign in, drop csvdyn's output, each file pair goes into the card of its report, and an upload only lands it in <code>hospital/incoming/</code> for the next or a manual pipeline run. <code>land_hospital_file.py</code> stays for bulk loads and the cutover; both write the same keys, so a file landed by one is "already landed" for the other.</li>
-  <li>The old repositories were not changed. csvdyn is a git submodule at <code>vendor/csvdyn</code>, pinned to e96113f.</li>
+  <li>csvdyn is a git submodule at <code>vendor/csvdyn</code>, for its rules (<code>config/rules.yaml</code>), hash checks and mock data. Since 2027-01-02 csvdyn holds only the desktop transform app (its web platform is kept at the tag <code>data-platform-final</code>); the three reference tables kmch-bi loaded from that platform (506 diseases, dangerous diseases, ICD-10) are copied, unchanged, into <code>sql/hospital/seeds/</code>. The public domain's source repository was not changed.</li>
 </ul>
 
 <h2 id="layout">2. What came from where</h2>
@@ -207,11 +207,15 @@ docker volume create kmch-bi_landing_zone_data
 docker run --rm -v clinical-dwh_warehouse_db_data:/from:ro -v kmch-bi_warehouse_db_data:/to alpine cp -a /from/. /to/
 docker run --rm -v clinical-dwh_landing_zone_data:/from:ro -v kmch-bi_landing_zone_data:/to alpine cp -a /from/. /to/</code></pre></li>
   <li><b>Start kmch-bi</b> and run the public domain once: <code>docker compose up -d warehouse-db landing-zone metabase</code>, then <code>docker compose run --rm elt-runner python run_pipeline.py --domain public</code>. It should skip almost everything; it also applies the kmch-ml grants.</li>
-  <li><b>Hospital data, rebuilt from csvdyn's uploads.</b> Start only csvdyn's file store (<code>cd ..\csvdyn\data_platform; docker compose up -d seaweedfs</code>; its host ports are not needed), export, land, load:
+  <li><b>Hospital data, rebuilt from csvdyn's uploads.</b> csvdyn's file store lives in its old web platform, which csvdyn no longer has on <code>master</code>. Check that commit out in a separate folder (tag <code>data-platform-final</code>, commit <code>e96113f</code>), give it csvdyn's existing <code>data_platform\.env</code>, and start only the file store; its compose project name is fixed, so it opens the same data volume (host ports are not needed):
+<pre><code>git -C ..\csvdyn worktree add ..\csvdyn-platform e96113f
+copy ..\csvdyn\data_platform\.env ..\csvdyn-platform\data_platform\.env
+cd ..\csvdyn-platform\data_platform; docker compose up -d seaweedfs; cd ..\..\kmch-bi</code></pre>
+Then export, land, load:
 <pre><code>docker compose run --rm --no-deps --network csvdyn-platform_default -v "%CD%\csvdyn_export:/out" -e SRC_ACCESS_KEY=&lt;SEAWEEDFS_PIPELINE_ACCESS_KEY&gt; -e SRC_SECRET_KEY=&lt;SEAWEEDFS_PIPELINE_SECRET_KEY&gt; --entrypoint python elt-runner export_csvdyn_uploads.py --endpoint http://seaweedfs:8333 --bucket csvdyn-uploads /out
 docker compose run --rm -v "%CD%\csvdyn_export:/in:ro" --entrypoint sh elt-runner -c "python land_hospital_file.py /in/*.processed.csv"
 docker compose run --rm elt-runner python run_pipeline.py --domain hospital</code></pre>
-  Then stop csvdyn's stack (<code>docker compose stop</code>).</li>
+  Then stop the file store (<code>docker compose stop</code> in <code>..\csvdyn-platform\data_platform</code>) and remove the folder (<code>git -C ..\csvdyn worktree remove ..\csvdyn-platform</code>; the data volume stays).</li>
   <li><b>Dashboards.</b> <code>python metabase\hospital\setup_metabase.py</code> (adds the Hospital collection next to the existing public dashboards), then <code>python metabase\verify_cards.py</code>.</li>
   <li><b>ML.</b> Run kmch-ml as usual and check it writes its three tables (section 9).</li>
 </ol>
